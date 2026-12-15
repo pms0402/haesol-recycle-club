@@ -92,7 +92,7 @@
             <button type="button" id="view-mouse" aria-pressed="false">마우스 시점</button>
             <button type="button" id="view-reset">시점 초기화</button>
           </div>
-          <p class="view-hint" id="view-hint" hidden>화면 클릭으로 시점 고정 · WASD 이동 · 잡고 드래그</p>
+          <p class="view-hint" id="view-hint" hidden>WASD 이동 · Shift 달리기 · 화면 클릭으로 시점 고정</p>
           <div class="reticle" id="reticle" aria-hidden="true" hidden></div>
           <div class="carry-hud" id="carry-hud" hidden></div>
           <div class="aim-prompt" id="aim-prompt" hidden><kbd id="aim-key"></kbd><span id="aim-label"></span><span id="gesture-meter" class="gesture-meter" hidden><span id="gesture-fill"></span></span></div>
@@ -103,6 +103,7 @@
             <button type="button" data-move="KeyA" aria-label="왼쪽으로 이동">←</button>
             <button type="button" data-move="KeyS" aria-label="뒤로 이동">↓</button>
             <button type="button" data-move="KeyD" aria-label="오른쪽으로 이동">→</button>
+            <button type="button" class="sprint-pad" data-move="SprintTouch" aria-label="누른 채 달리기">달리기</button>
           </div>
         </div>
         <div class="action-tray">

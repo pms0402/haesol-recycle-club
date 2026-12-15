@@ -7,6 +7,8 @@ import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js";
 
 const eyeHeight=1.72;
+const walkSpeed=.00284;
+const runSpeed=.00483;
 const spawn={x:-2.40,z:3.62,yaw:-.028,pitch:-.365};
 const clamp=THREE.MathUtils.clamp;
 const mix=THREE.MathUtils.lerp;
@@ -14,6 +16,7 @@ const keyDirections={
   KeyW:[0,-1],ArrowUp:[0,-1],KeyS:[0,1],ArrowDown:[0,1],
   KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0],
 };
+const sprintControls=new Set(["ShiftLeft","ShiftRight","SprintTouch"]);
 const fixtures=[
   ...Object.entries(binSpots).map(([type,[x,z]])=>({id:"bin-"+type,kind:"bin",type,x,z,standX:3.51,standZ:z,reach:1.83})),
   shopSpot,
@@ -123,6 +126,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   const bounds=new THREE.Box3();
   const hit=new THREE.Vector3();
   const directions=new Set();
+  const sprintInputs=new Set();
+  const sprinting=()=>directions.size>0 && sprintInputs.size>0;
   let yaw=spawn.yaw;
   let pitch=spawn.pitch;
   let bob=0;
@@ -305,7 +310,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const beforeX=position.x;
     const beforeZ=position.z;
     if (distance>.029) {
-      const length=Math.min(dt*.00284*state.walkSpeed,waypoint ? distance : Infinity);
+      const length=Math.min(dt*(sprinting() ? runSpeed : walkSpeed),waypoint ? distance : Infinity);
       dx=dx/distance*length;
       dz=dz/distance*length;
       if (canWalk(position.x+dx,position.z)) position.x+=dx;
@@ -320,7 +325,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         destination=undefined;
       }
     }
-    if (walked>.001) bob+=walked*10.8;
+    if (walked>.001) bob+=walked*4.8;
     return walked>.001;
   }
 
@@ -365,23 +370,30 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     } else focus=next;
   }
 
-  function drawHands(now,moving,alpha) {
+  function drawHands(now,moving,running,alpha) {
     const loaded=Object.keys(state.load).filter(type=>state.load[type]>0);
     const held=state.activeLoad;
     const divided=state.slots>1 && loaded.length>0 && loaded.length<=state.slots;
-    const swing=reducedMotion.matches || !moving ? 0 : Math.sin(bob)*.014;
+    const freeMovement=moving && !held && !gesture;
+    const stride=reducedMotion.matches || !freeMovement ? 0 : Math.sin(bob);
+    const swing=reducedMotion.matches || !moving ? 0 : Math.sin(bob)*.01;
     const workBump=Math.max(0,1-(now-actionAt)/285);
     const jab=reducedMotion.matches ? 0 : Math.sin(workBump*Math.PI)*.08;
     const amount=gesture?.fraction ?? 0;
     const vertical=gesture?.axis==="up" ? amount*.16 : gesture?.axis==="down" ? -.145*amount : 0;
     const horizontal=gesture?.axis==="left" ? -.15*amount : gesture?.axis==="right" ? .15*amount : 0;
-    const resting=divided ? -.283 : held || gesture ? -.245 : -.322;
+    const resting=divided ? -.283 : held || gesture ? -.245 : freeMovement ? (running ? -.177 : -.211) : -.322;
     hands.root.position.y=mix(hands.root.position.y,resting+swing*.7+jab*.34+vertical,alpha);
     hands.root.position.x=mix(hands.root.position.x,swing+horizontal,alpha);
     hands.root.position.z=mix(hands.root.position.z,-.56-jab-(gesture ? .095 : 0),alpha);
     for (const [i,arm] of hands.arms.entries()) {
       const side=i===0 ? -1 : 1;
-      arm.position.x=mix(arm.position.x,side*(held || gesture ? .19 : .28),alpha);
+      const stroke=side*stride;
+      const separation=held || gesture ? .19 : freeMovement ? .235 : .28;
+      arm.position.x=mix(arm.position.x,side*separation*clamp(handsCamera.aspect,.44,1),alpha);
+      arm.position.y=mix(arm.position.y,-.035+stroke*(running ? .057 : .034),alpha);
+      arm.position.z=mix(arm.position.z,.07-stroke*(running ? .063 : .032),alpha);
+      arm.rotation.x=mix(arm.rotation.x,stroke*(running ? .27 : .15),alpha);
       arm.rotation.y=mix(arm.rotation.y,held ? -side*.32 : 0,alpha);
     }
     const bulk=Boolean(held && state.load[held]>1);
@@ -451,12 +463,13 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const alpha=reducedMotion.matches ? 1 : 1-Math.pow(.68,dt/16.67);
     lastTime=now;
     const moving=move(dt);
+    const running=moving && sprinting();
     const near=Math.hypot(position.x-shopSpot.x,position.z-shopSpot.z)<2.3;
     if (near!==shopNear) {
       shopNear=near;
       onRange(near);
     }
-    const headBob=!reducedMotion.matches && moving ? Math.cos(bob*2)*.019 : 0;
+    const headBob=!reducedMotion.matches && moving ? Math.cos(bob)*(running ? .028 : .016) : 0;
     direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
     camera.position.set(position.x,eyeHeight+headBob,position.z);
     camera.lookAt(camera.position.x+direction.x,camera.position.y+direction.y,camera.position.z+direction.z);
@@ -465,7 +478,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     drawProps(now);
     drawScanner();
     const robotMoving=drawCollector(Date.now());
-    drawHands(now,moving,alpha);
+    drawHands(now,moving,running,alpha);
     drawPickupBurst(now);
     renderer.clear();
     renderer.render(scene,camera);
@@ -507,6 +520,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       pickupBurst=undefined;
       basketPieces=undefined;
       directions.clear();
+      sprintInputs.clear();
       for (const prop of Object.values(props)) prop.drop.visible=false;
     }
 
@@ -680,18 +694,25 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   void visualAssets.then(()=>schedule(0));
 
   function setDirection(key,pressed) {
-    if (!keyDirections[key]) return;
+    const keys=sprintControls.has(key) ? sprintInputs : keyDirections[key] ? directions : undefined;
+    if (!keys) return;
     if (pressed) {
       if (paused) return;
-      directions.add(key);
-      path=[];
-      destination=undefined;
-    } else directions.delete(key);
-    schedule(80);
+      keys.add(key);
+      if (keys===directions) {
+        path=[];
+        destination=undefined;
+      }
+    } else keys.delete(key);
+    schedule(180);
   }
 
   window.addEventListener("keydown",event=>{
     if (paused || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (sprintControls.has(event.code)) {
+      if (!event.repeat) setDirection(event.code,true);
+      return;
+    }
     if (event.code==="Escape" && input) {
       releaseGrip(true);
       return;
@@ -716,6 +737,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   });
   window.addEventListener("blur",()=>{
     directions.clear();
+    sprintInputs.clear();
     releaseGrip(true);
     schedule(80);
   });
@@ -728,6 +750,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     pause(value) {
       paused=value;
       directions.clear();
+      sprintInputs.clear();
       path=[];
       destination=undefined;
       if (value) {

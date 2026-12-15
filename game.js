@@ -86,6 +86,10 @@ function save() {
   try { localStorage.setItem(saveKey, JSON.stringify(state)); } catch { /* Storage may be disabled. */ }
 }
 const state = load();
+const retiredBootPrices=[32,105,290,620];
+const retiredBootLevel=state.levels.boots ?? 0;
+state.money+=retiredBootPrices.slice(0,retiredBootLevel).reduce((total,cost)=>total+cost,0);
+delete state.levels.boots;
 const machine=()=>machines[state.gear];
 const nextMachine=()=>machines[state.gear+1];
 const handBatch=()=>machine().capacity*(state.charges.sweep ? 4 : 1);
@@ -199,7 +203,7 @@ function draw() {
   if (stage) {
     stage.update({zone:zone(state.day),day:state.day,layout:currentYard(),jobs:state.jobs,completion,
       load:loadout(state),activeLoad:primaryLoad(),slots:equipmentValue(state,"dividers"),
-      cargo:Object.fromEntries(types.map(type=>[type,state.jobs[type].carried])),walkSpeed:equipmentValue(state,"boots"),
+      cargo:Object.fromEntries(types.map(type=>[type,state.jobs[type].carried])),
       reachBonus:equipmentValue(state,"reach"),gatherRadius:gatherRadius(),rangeBonus:equipmentValue(state,"range"),
       robot:state.robotLoad ?? robotPlan ?? robotReturn,robotDock,robotInstalled:equipmentLevel(state,"robot")>0,
       robotEnabled:state.automationEnabled,manualDrop,manualPickup,scanning});
@@ -1244,8 +1248,8 @@ function startStage() {
         $("view-mouse").textContent=locked ? "마우스 해제" : "마우스 시점";
         $("view-mouse").setAttribute("aria-pressed",locked);
         $("view-mouse").disabled=blocked;
-        $("view-hint").textContent=locked ? "WASD 이동 · 마우스를 누른 채 작업 · Esc 마우스 해제" :
-          blocked ? "WASD 이동 · 드래그 시점 · 조준점에서 잡고 밀기" : "화면 클릭으로 시점 고정 · WASD 이동 · 잡고 드래그";
+        $("view-hint").textContent=locked ? "WASD 이동 · Shift 달리기 · 마우스를 누른 채 작업 · Esc 해제" :
+          blocked ? "WASD 이동 · Shift 달리기 · 드래그 시점" : "WASD 이동 · Shift 달리기 · 화면 클릭으로 시점 고정";
       },
     });
   } catch (error) {

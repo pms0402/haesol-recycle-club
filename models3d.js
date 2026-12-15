@@ -366,6 +366,10 @@ export function makeHands(parent) {
     cuff.rotation.x=-.26;
     const glove=ball(limb,-side*.013,.015,-.018,.061,.047,.09,"#e7d7aa");
     glove.rotation.y=side*.09;
+    for (let finger=0;finger<4;finger++) {
+      ball(limb,side*(finger*.025-.052),.012,-.082+Math.abs(finger-1.5)*.008,
+        .014,.029,.032,"#e7d7aa");
+    }
     ball(limb,-side*.058,.034,-.033,.027,.023,.046,"#f1dfb0");
     return limb;
   });

@@ -14,7 +14,6 @@ export const upgrades={
   nozzle:{name:"세척 노즐",icon:"spray",description:"세척에 필요한 왕복 거리",values:[1,.81,.64,.48,.32],costs:[26,95,260,575],format:"percent"},
   cart:{name:"운반 카트",icon:"cart",description:"한 칸의 운반 개수와 전체 적재 부피",values:[1,2,3,4,6],costs:[38,140,380,830],format:"multiplier"},
   dividers:{name:"분리 칸막이",icon:"dividers",description:"따로 담아 함께 운반할 수 있는 재질 수",values:[1,2,3],costs:[72,200],format:"slots"},
-  boots:{name:"작업화",icon:"boots",description:"걸어서 이동하는 속도",values:[1,1.12,1.27,1.44,1.62],costs:[32,105,290,620],format:"percent"},
   reach:{name:"연장 팔",icon:"reach",description:"물건에 손이 닿는 거리 추가",values:[0,.45,.95,1.55,2.25],costs:[28,92,270,610],format:"metres"},
   range:{name:"광역 집게",icon:"range",description:"주변의 깨끗한 물건을 손질해 함께 수거하는 반경",values:[0,.65,1.35,2.25,3.40],costs:[49,155,420,850],format:"metres"},
   robot:{name:"수거 로봇",icon:"robot",description:"쓰레기를 세척·손질해 수거함까지 운반",values:[0,11500,8200,6100,4300],costs:[175,440,850,1520],format:"automation"},
@@ -24,7 +23,7 @@ export const upgrades={
   salePrice:{name:"정산 단가",icon:"coin",description:"업그레이드 후 배출하는 물건의 개당 값",values:[1,1.5,2,3,4,5],costs:[28,110,320,900,2250]},
 };
 export const equipmentGroups=[
-  ["수거·운반",["reach","range","cart","dividers","boots"]],
+  ["수거·운반",["reach","range","cart","dividers"]],
   ["손질",["cutter","peeler","press","nozzle"]],
   ["자동화",["robot","courier"]],
   ["재활용 처리",["salePrice","lineSpeed","lineCapacity"]],

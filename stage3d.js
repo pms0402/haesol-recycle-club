@@ -1,0 +1,782 @@
+import * as THREE from "./vendor/three.module.min.js";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js";
+import {makePileField} from "./piles3d.js";
+import {shopSpot} from "./scatter.js";
+import {reflectionMap,visualAssets} from "./visuals3d.js";
+import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
+import {showWaste} from "./waste3d.js";
+
+const eyeHeight=1.72;
+const spawn={x:-2.40,z:3.62,yaw:-.028,pitch:-.365};
+const clamp=THREE.MathUtils.clamp;
+const mix=THREE.MathUtils.lerp;
+const keyDirections={
+  KeyW:[0,-1],ArrowUp:[0,-1],KeyS:[0,1],ArrowDown:[0,1],
+  KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0],
+};
+const fixtures=[
+  ...Object.entries(binSpots).map(([type,[x,z]])=>({id:"bin-"+type,kind:"bin",type,x,z,standX:3.51,standZ:z,reach:1.83})),
+  shopSpot,
+];
+
+export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMode,onUse,onRange,onScan}) {
+  const context=canvas.getContext("webgl2",{antialias:true,alpha:false});
+  if (!context) return null;
+  const renderer=new THREE.WebGLRenderer({canvas,context,antialias:true});
+  const rendererInfo=context.getExtension("WEBGL_debug_renderer_info");
+  const software=rendererInfo && /swiftshader|llvmpipe/i.test(context.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL));
+  renderer.autoClear=false;
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate=false;
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.03;
+
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color("#b9d5df");
+  scene.fog=new THREE.Fog("#b9d5df",11,37);
+  scene.add(new THREE.HemisphereLight("#e5f4ff","#af9b75",1.36));
+  const reflection=reflectionMap(renderer);
+  scene.environment=reflection.texture;
+  scene.environmentIntensity=.54;
+  const sun=new THREE.DirectionalLight("#ffe2a9",2.98);
+  sun.position.set(-4.65,9.3,5.8);
+  sun.target.position.set(.58,.30,-1.70);
+  sun.castShadow=true;
+  const shadowSize=software ? 1024 : 2048;
+  sun.shadow.mapSize.set(shadowSize,shadowSize);
+  Object.assign(sun.shadow.camera,{left:-8,right:8,top:7,bottom:-7,near:1,far:24});
+  sun.shadow.bias=-.00014;
+  sun.shadow.normalBias=.026;
+  sun.shadow.radius=3;
+  scene.add(sun,sun.target);
+
+  makeBins(scene);
+  const collector=makeCollector(scene);
+  let collectorCargo;
+  const props=Object.fromEntries(Object.keys(binSpots).map(type=>[type,{}]));
+  const indicatorGeometry=new THREE.TorusGeometry(1,.022,6,48);
+  indicatorGeometry.rotateX(-Math.PI/2);
+  const indicator=new THREE.Mesh(indicatorGeometry,new THREE.MeshBasicMaterial({color:"#f5c558"}));
+  scene.add(indicator);
+  const rangeGeometry=new THREE.RingGeometry(.988,1,64);
+  rangeGeometry.rotateX(-Math.PI/2);
+  const range=new THREE.Mesh(rangeGeometry,new THREE.MeshBasicMaterial({color:"#9ee6c9",opacity:.66,
+    transparent:true,depthWrite:false}));
+  scene.add(range);
+  const scanMarker=new THREE.Group();
+  const scanRing=new THREE.Mesh(new THREE.TorusGeometry(.18,.015,8,36),
+    new THREE.MeshBasicMaterial({color:"#7dffce",depthTest:false,depthWrite:false,toneMapped:false}));
+  scanRing.rotation.x=-Math.PI/2;
+  scanRing.renderOrder=5;
+  const scanPin=new THREE.Mesh(new THREE.OctahedronGeometry(.082),scanRing.material);
+  scanPin.position.y=.35;
+  scanPin.scale.y=1.55;
+  scanPin.renderOrder=5;
+  scanMarker.add(scanRing,scanPin);
+  scanMarker.visible=false;
+  scene.add(scanMarker);
+  const splashGeometry=new THREE.SphereGeometry(.025,6,4);
+  const splashMaterial=new THREE.MeshPhysicalMaterial({color:"#b2eff1",roughness:.16,clearcoat:1,transparent:true,opacity:.72,depthWrite:false});
+  const splash=Array.from({length:19},()=>{
+    const dot=new THREE.Mesh(splashGeometry,splashMaterial);
+    scene.add(dot);
+    return dot;
+  });
+  const moteGeo=new THREE.OctahedronGeometry(.024);
+  const moteMat=new THREE.MeshBasicMaterial({color:"#fff2be",toneMapped:false});
+  const motes=Array.from({length:13},()=>{
+    const mote=new THREE.Mesh(moteGeo,moteMat);
+    mote.visible=false;
+    scene.add(mote);
+    return mote;
+  });
+  let pickupBurst;
+  for (const prop of Object.values(props)) {
+    prop.stamp="";
+    prop.drop=new THREE.Group();
+    prop.form=new THREE.Group();
+    prop.drop.add(prop.form);
+    scene.add(prop.drop);
+    prop.drop.visible=false;
+    prop.dropStart=0;
+  }
+
+  const handsScene=new THREE.Scene();
+  const hands=makeHands(handsScene);
+  let basketPieces;
+  handsScene.environment=reflection.texture;
+  handsScene.environmentIntensity=.46;
+  handsScene.add(new THREE.HemisphereLight("#eef7ff","#9b8a68",1.72));
+  const handsLight=new THREE.DirectionalLight("#fff5d9",1.4);
+  handsLight.position.set(-1,1,1);
+  handsScene.add(handsLight);
+
+  const camera=new THREE.PerspectiveCamera(56,1,.045,65);
+  const handsCamera=new THREE.PerspectiveCamera(56,1,.03,5);
+  const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+  const rooms=new Map();
+  const position=new THREE.Vector3(spawn.x,0,spawn.z);
+  const direction=new THREE.Vector3();
+  const ray=new THREE.Ray();
+  const bounds=new THREE.Box3();
+  const hit=new THREE.Vector3();
+  const directions=new Set();
+  let yaw=spawn.yaw;
+  let pitch=spawn.pitch;
+  let bob=0;
+  let focus;
+  let state;
+  let room;
+  let field;
+  let layout;
+  let targets=[];
+  let path=[];
+  let destination;
+  let request=0;
+  let animateUntil=0;
+  let lastTime=0;
+  let lastWidth=0;
+  let lastHeight=0;
+  let drag;
+  let blocked=false;
+  let actionAt=-1000;
+  let input;
+  let gesture;
+  let paused=false;
+  let shopNear=false;
+  let scanTarget;
+  let scanLabel;
+
+  function drawScanner() {
+    const active=state.scanning && !paused;
+    let nearest;
+    let best=Infinity;
+    if (active) {
+      for (const point of layout.points) {
+        if (!state.jobs[point.type].stock[point.id]) continue;
+        const distance=Math.hypot(point.x-position.x,point.z-position.z);
+        if (distance>=best) continue;
+        nearest=point;
+        best=distance;
+      }
+      if (scanTarget && state.jobs[scanTarget.type].stock[scanTarget.id]) {
+        const distance=Math.hypot(scanTarget.x-position.x,scanTarget.z-position.z);
+        if (distance<best+.30) {
+          nearest=scanTarget;
+          best=distance;
+        }
+      }
+    }
+    scanTarget=nearest;
+    scanMarker.visible=Boolean(nearest);
+    if (!nearest) {
+      if (scanLabel) onScan(undefined);
+      scanLabel=undefined;
+      return;
+    }
+    const height=field.elevation(nearest)+.035;
+    scanMarker.position.set(nearest.x,height,nearest.z);
+    const relative=Math.atan2(nearest.x-position.x,position.z-nearest.z)-yaw;
+    const angle=Math.atan2(Math.sin(relative),Math.cos(relative));
+    const direction=Math.abs(angle)<.24 ? "ahead" : angle>0 ? "right" : "left";
+    if (direction!==scanLabel) onScan(direction);
+    scanLabel=direction;
+  }
+
+  function drawPickupBurst(now) {
+    const t=pickupBurst ? (now-pickupBurst.start)/560 : 1;
+    for(const [i,mote] of motes.entries()) {
+      mote.visible=t<1;
+      if (!mote.visible) continue;
+      const angle=i*2.39996;
+      const spread=.09+t*(.29+(i%4)*.056);
+      mote.position.set(
+        pickupBurst.x+Math.sin(angle)*spread,
+        pickupBurst.y+.07+Math.sin(t*Math.PI)*(.23+(i%4)*.053),
+        pickupBurst.z+Math.cos(angle)*spread,
+      );
+      mote.rotation.set(t*3+i*.24,t*7+i*.4,t*2);
+      mote.scale.setScalar((1-t)*(i%3===0?1.4:.86));
+    }
+  }
+  function drawProps(now) {
+    const point=focus?.kind==="work" && focus.reachable ? focus : undefined;
+    indicator.visible=Boolean(point && state.jobs[point.type].stock[point.id]);
+    range.visible=indicator.visible && state.rangeBonus>0;
+    if (range.visible) {
+      range.position.set(point.x,.022,point.z);
+      range.scale.set(state.gatherRadius,1,state.gatherRadius);
+    }
+    if (indicator.visible) {
+      const [w,,d]=dimensionsOf(point);
+      indicator.position.set(point.x,Math.max(.017,point.y+.019),point.z);
+      indicator.rotation.y=point.angle;
+      indicator.scale.set(Math.max(.09,w*.61),1,Math.max(.09,d*.63));
+    }
+    for (const [type,prop] of Object.entries(props)) {
+      if (!prop.drop.visible) continue;
+      const t=Math.min(1,(now-prop.dropStart)/560);
+      const [binX,binZ]=binSpots[type];
+      prop.drop.position.set(mix(3.63,binX,t),.75+Math.sin(Math.PI*t)*.51-t*t*.20,mix(binZ+.23,binZ,t));
+      prop.drop.rotation.set(t*3.1,t*3.8,t*2.25);
+      prop.drop.scale.setScalar(1-t*.24);
+      prop.drop.visible=t<1;
+    }
+    const washing=gesture?.kind==="wash" && gesture.fraction>0 && Number.isInteger(gesture.sampleId);
+    for (const [i,dot] of splash.entries()) {
+      dot.visible=Boolean(washing);
+      if (!washing) continue;
+      const target=layout.points[gesture.sampleId];
+      const h=dimensionsOf(target)[1];
+      const t=(now*.0036+i*.137)%1;
+      dot.position.set(target.x+Math.sin(i*6.21)*.48*t,field.elevation(target)+h*.67+.45*t-.58*t*t,target.z+.19+Math.cos(i*5.1)*.10*t);
+      dot.scale.setScalar(1.3-t*.8);
+    }
+  }
+
+  function drawCollector(now) {
+    const {robot,robotDock:dock}=state;
+    collector.root.visible=state.robotInstalled;
+    if (!state.robotInstalled) return false;
+    collector.signal.material.color.set(state.robotEnabled ? "#9ae5bf" : "#f4a858");
+    const cargo=robot?.quantity && !robot.returnsAt ? robot.pieces : undefined;
+    collector.cargo.visible=Boolean(cargo);
+    if (cargo && cargo!==collectorCargo) {
+      displayCargo(collector.cargo,cargo,.39,.31,3);
+      collectorCargo=cargo;
+    }
+    if (!robot) {
+      collector.root.position.set(dock.x,0,dock.z);
+      collector.root.rotation.y=-Math.PI/2;
+      return false;
+    }
+    const returning=Boolean(robot.returnsAt);
+    const carrying=Boolean(cargo);
+    const from=returning ? robot.bin : carrying ? robot : dock;
+    const to=returning ? dock : carrying ? robot.bin : robot;
+    const start=returning ? robot.returnStart : carrying ? robot.pickAt : robot.launch;
+    const end=returning ? robot.returnsAt : carrying ? robot.arrivesAt : robot.reachesAt ?? robot.pickAt;
+    const progress=clamp((now-start)/(end-start),0,1);
+    collector.root.position.set(mix(from.x,to.x,progress),0,mix(from.z,to.z,progress));
+    collector.root.rotation.y=Math.atan2(to.x-from.x,to.z-from.z);
+    return now<end && !reducedMotion.matches;
+  }
+
+  function canWalk(x,z) {
+    const bins=x>3.78 && x<4.87 && z>.09 && z<3.31;
+    const shop=x>3.22 && x<5.05 && z>-3.30 && z<-2.02;
+    return x>=-5.53 && x<=5.48 && z>=-8.75 && z<=3.89 && !bins && !shop;
+  }
+
+  function dimensionsOf(point) {
+    const prep=state.jobs[point.type].prep[point.id] ?? {};
+    return wasteDimensions(point,prep.prepared && compressible(point));
+  }
+
+  function aimAt(point) {
+    const dx=point.x-position.x;
+    const dz=point.z-position.z;
+    const targetY=point.kind==="shop" ? 1.24 : point.kind==="bin" ? .53 : field.elevation(point)+dimensionsOf(point)[1]*.51;
+    yaw=Math.atan2(dx,-dz);
+    pitch=Math.atan2(targetY-eyeHeight,Math.hypot(dx,dz));
+  }
+
+  function move(dt) {
+    let dx=0;
+    let dz=0;
+    const waypoint=path[0];
+    if (input || paused) {
+      return false;
+    }
+    if (directions.size) {
+      for (const key of directions) {
+        dx+=keyDirections[key][0];
+        dz+=keyDirections[key][1];
+      }
+      [dx,dz]=[dx*Math.cos(yaw)-dz*Math.sin(yaw),dx*Math.sin(yaw)+dz*Math.cos(yaw)];
+    } else if (waypoint) {
+      dx=waypoint.x-position.x;
+      dz=waypoint.z-position.z;
+    }
+
+    const distance=Math.hypot(dx,dz);
+    const beforeX=position.x;
+    const beforeZ=position.z;
+    if (distance>.029) {
+      const length=Math.min(dt*.00284*state.walkSpeed,waypoint ? distance : Infinity);
+      dx=dx/distance*length;
+      dz=dz/distance*length;
+      if (canWalk(position.x+dx,position.z)) position.x+=dx;
+      if (canWalk(position.x,position.z+dz)) position.z+=dz;
+    }
+
+    const walked=Math.hypot(position.x-beforeX,position.z-beforeZ);
+    if (waypoint && (distance<=.029 || (walked<.001 && dt>=8))) {
+      path.shift();
+      if (!path.length && destination) {
+        aimAt(destination);
+        destination=undefined;
+      }
+    }
+    if (walked>.001) bob+=walked*10.8;
+    return walked>.001;
+  }
+
+  function findFocus() {
+    if (input || paused) return;
+    let next;
+    let nearest=Infinity;
+    let assistance;
+    let closestAssist=Infinity;
+    ray.set(camera.position,direction);
+    for (const point of targets) {
+      const job=state.jobs[point.type];
+      const work=point.kind==="work";
+      if (work && !job.stock[point.id]) continue;
+      const [width,height,depth]=work ? dimensionsOf(point) : [0,0,0];
+      const sin=Math.abs(Math.sin(point.angle ?? 0));
+      const cos=Math.abs(Math.cos(point.angle ?? 0));
+      const w=work ? Math.max(.11,(width*cos+depth*sin)*.5) : point.kind==="shop" ? .86 : .44;
+      const d=work ? Math.max(.11,(depth*cos+width*sin)*.5) : point.kind==="shop" ? .58 : .42;
+      const elevation=work ? field.elevation(point) : 0;
+      const base=work ? elevation-.055 : 0;
+      const top=work ? elevation+Math.max(.16,height) :
+        point.kind==="shop" ? 2.13 : .81;
+      bounds.min.set(point.x-w,base,point.z-d);
+      bounds.max.set(point.x+w,top,point.z+d);
+      if (!ray.intersectBox(bounds,hit)) continue;
+      const boundDistance=hit.distanceTo(ray.origin);
+      const distance=work ? field.hitDistance(point.id,ray) : boundDistance;
+      const reach=point.reach+(work ? state.reachBonus : 0);
+      if (distance<nearest && distance<=5.5) {
+        nearest=distance;
+        next={...point,y:elevation,reachable:distance<=reach};
+      } else if (work && point.loose && boundDistance<closestAssist && boundDistance<=reach) {
+        closestAssist=boundDistance;
+        assistance={...point,y:elevation,reachable:true};
+      }
+    }
+    next??=assistance;
+    if (next?.id!==focus?.id || next?.reachable!==focus?.reachable) {
+      focus=next;
+      onFocus(focus);
+    } else focus=next;
+  }
+
+  function drawHands(now,moving,alpha) {
+    const loaded=Object.keys(state.load).filter(type=>state.load[type]>0);
+    const held=state.activeLoad;
+    const divided=state.slots>1 && loaded.length>0 && loaded.length<=state.slots;
+    const swing=reducedMotion.matches || !moving ? 0 : Math.sin(bob)*.014;
+    const workBump=Math.max(0,1-(now-actionAt)/285);
+    const jab=reducedMotion.matches ? 0 : Math.sin(workBump*Math.PI)*.08;
+    const amount=gesture?.fraction ?? 0;
+    const vertical=gesture?.axis==="up" ? amount*.16 : gesture?.axis==="down" ? -.145*amount : 0;
+    const horizontal=gesture?.axis==="left" ? -.15*amount : gesture?.axis==="right" ? .15*amount : 0;
+    const resting=divided ? -.283 : held || gesture ? -.245 : -.322;
+    hands.root.position.y=mix(hands.root.position.y,resting+swing*.7+jab*.34+vertical,alpha);
+    hands.root.position.x=mix(hands.root.position.x,swing+horizontal,alpha);
+    hands.root.position.z=mix(hands.root.position.z,-.56-jab-(gesture ? .095 : 0),alpha);
+    for (const [i,arm] of hands.arms.entries()) {
+      const side=i===0 ? -1 : 1;
+      arm.position.x=mix(arm.position.x,side*(held || gesture ? .19 : .28),alpha);
+      arm.rotation.y=mix(arm.rotation.y,held ? -side*.32 : 0,alpha);
+    }
+    const bulk=Boolean(held && state.load[held]>1);
+    hands.nozzle.visible=gesture?.kind==="wash";
+    hands.basket.visible=bulk && !divided;
+    if (hands.basket.visible && state.cargo[held]!==basketPieces) {
+      basketPieces=state.cargo[held];
+      displayCargo(hands.basketContents,basketPieces,.35,.18,3);
+    }
+    for (const [type,item] of Object.entries(hands.items)) {
+      item.visible=type===held && !bulk && !divided;
+    }
+    for (const [slots,view] of Object.entries(hands.trays)) {
+      view.tray.visible=divided && Number(slots)===state.slots;
+      if (!view.tray.visible) continue;
+      for (const [type,cargo] of Object.entries(view.cargo)) {
+        const index=loaded.indexOf(type);
+        cargo.visible=index!==-1;
+        if (cargo.visible) cargo.position.x=view.slotX(index);
+      }
+    }
+  }
+
+  function showPackedWaste(group,point,maxSize) {
+    const info=wasteById[point.variant];
+    const packed=compressible(point);
+    const {height,spread}=pressShape(point.type,packed ? 1 : 0);
+    const scale=maxSize/Math.max(...wasteDimensions(point,packed))*point.scale;
+    showWaste(group,point.variant,Math.max(...info.size)*scale);
+    group.scale.set(scale*spread,scale*height,scale*spread);
+  }
+
+  function displayCargo(container,ids,width,depth,columns) {
+    container.clear();
+    const pieces=ids.slice(-columns*3);
+    const rows=Math.ceil(pieces.length/columns);
+    for (const [index,id] of pieces.entries()) {
+      const point=layout.points[id];
+      const item=new THREE.Group();
+      const row=Math.floor(index/columns);
+      const cells=Math.min(columns,pieces.length-row*columns);
+      const x=(index%columns+.5)/cells-.5;
+      const z=(row+.5)/rows-.5;
+      item.position.set(x*width,Math.abs(x)*.028,z*depth);
+      item.rotation.set(.10,index*.91,.20-(index%3)*.17);
+      const longest=Math.max(...wasteDimensions(point,compressible(point)));
+      showPackedWaste(item,point,Math.min(width/cells*.91,longest*.8));
+      container.add(item);
+    }
+  }
+
+  function render(now) {
+    request=0;
+    const width=canvas.clientWidth;
+    const height=canvas.clientHeight;
+    if (!width || !height || !state) return;
+    if (width!==lastWidth || height!==lastHeight) {
+      lastWidth=width;
+      lastHeight=height;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,software ? Math.sqrt(850000/(width*height)) : 1.5));
+      renderer.setSize(width,height,false);
+      camera.aspect=handsCamera.aspect=width/height;
+      camera.updateProjectionMatrix();
+      handsCamera.updateProjectionMatrix();
+    }
+    const dt=Math.max(.01,Math.min(80,now-lastTime));
+    const alpha=reducedMotion.matches ? 1 : 1-Math.pow(.68,dt/16.67);
+    lastTime=now;
+    const moving=move(dt);
+    const near=Math.hypot(position.x-shopSpot.x,position.z-shopSpot.z)<2.3;
+    if (near!==shopNear) {
+      shopNear=near;
+      onRange(near);
+    }
+    const headBob=!reducedMotion.matches && moving ? Math.cos(bob*2)*.019 : 0;
+    direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+    camera.position.set(position.x,eyeHeight+headBob,position.z);
+    camera.lookAt(camera.position.x+direction.x,camera.position.y+direction.y,camera.position.z+direction.z);
+    field.update(state.jobs,state.day,gesture);
+    findFocus();
+    drawProps(now);
+    drawScanner();
+    const robotMoving=drawCollector(Date.now());
+    drawHands(now,moving,alpha);
+    drawPickupBurst(now);
+    renderer.clear();
+    renderer.render(scene,camera);
+    renderer.clearDepth();
+    renderer.render(handsScene,handsCamera);
+    if (!request && (now<animateUntil || robotMoving || directions.size || path.length)) request=requestAnimationFrame(render);
+  }
+
+  function schedule(duration=460) {
+    if (reducedMotion.matches) duration=0;
+    animateUntil=Math.max(animateUntil,performance.now()+duration);
+    if (!request) request=requestAnimationFrame(render);
+  }
+
+  function update(next) {
+    const changeRoom=!state || state.zone!==next.zone;
+    const changeYard=changeRoom || next.layout!==state.layout || next.day!==state.day;
+    const now=performance.now();
+    if (next.scanning && !state?.scanning) scanLabel=undefined;
+    if (changeRoom) {
+      if (room) room.visible=false;
+      if (!rooms.has(next.zone)) rooms.set(next.zone,makeRoom(scene,next.zone));
+      room=rooms.get(next.zone);
+      room.visible=true;
+      renderer.shadowMap.needsUpdate=true;
+    }
+    if (changeYard) {
+      field?.dispose();
+      layout=next.layout;
+      field=makePileField(room,layout);
+      targets=[...layout.points,...fixtures];
+      position.set(spawn.x,0,spawn.z);
+      yaw=spawn.yaw;
+      pitch=spawn.pitch;
+      path=[];
+      destination=undefined;
+      scanTarget=undefined;
+      focus=undefined;
+      pickupBurst=undefined;
+      basketPieces=undefined;
+      directions.clear();
+      for (const prop of Object.values(props)) prop.drop.visible=false;
+    }
+
+    for (const [type,prop] of Object.entries(props)) {
+      const job=next.jobs[type];
+      const stamp=[job.revision,job.left,job.ready].join("/");
+      if (prop.stamp && prop.stamp!==stamp && !changeYard) actionAt=now;
+      const drop=next.manualDrop;
+      if (!reducedMotion.matches && !changeYard && drop?.type===type && state.manualDrop!==drop) {
+        displayCargo(prop.form,drop.pieces,.58,.38,4);
+        prop.drop.visible=true;
+        prop.dropStart=now;
+      }
+      prop.stamp=stamp;
+    }
+    if (!reducedMotion.matches && !changeYard && next.manualPickup && next.manualPickup!==state.manualPickup) {
+      pickupBurst={...next.manualPickup,start:now};
+    }
+    for (const type of Object.keys(binSpots)) {
+      const ids=next.cargo[type];
+      if (!changeYard && ids===state.cargo[type]) continue;
+      const point=layout.points[ids[0]];
+      if (point) showPackedWaste(hands.items[type],point,Math.min(.41,Math.max(...wasteDimensions(point,compressible(point)))));
+      for (const view of Object.values(hands.trays)) displayCargo(view.previews[type],ids,.143,.18,2);
+    }
+    state=next;
+    schedule(600);
+  }
+
+  function look(dx,dy) {
+    if (paused) return;
+    yaw+=dx*.00345;
+    pitch=clamp(pitch-dy*.00345,-1.40,1.26);
+    path=[];
+    destination=undefined;
+    schedule(44);
+  }
+
+  function beginGrip(source) {
+    if (paused || input || !onGrab()) return false;
+    input=source;
+    directions.clear();
+    path=[];
+    destination=undefined;
+    return true;
+  }
+
+  function releaseGrip(cancel=false) {
+    if (!input) return;
+    input=undefined;
+    onRelease(cancel);
+    schedule();
+  }
+
+  function bindGrip(element) {
+    let point;
+    let suppressClick=false;
+    element.addEventListener("pointerdown",event=>{
+      if (event.button!==0 || !beginGrip("control")) return;
+      suppressClick=true;
+      point={id:event.pointerId,x:event.clientX,y:event.clientY};
+      element.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    element.addEventListener("pointermove",event=>{
+      if (point?.id!==event.pointerId || input!=="control") return;
+      onDrag(event.clientX-point.x,event.clientY-point.y);
+      point.x=event.clientX;
+      point.y=event.clientY;
+    });
+    function finish(event,cancel) {
+      if (point?.id!==event.pointerId) return;
+      point=undefined;
+      if (input==="control") releaseGrip(cancel);
+      setTimeout(()=>{suppressClick=false;},450);
+    }
+    element.addEventListener("pointerup",event=>finish(event,false));
+    element.addEventListener("pointercancel",event=>finish(event,true));
+    element.addEventListener("lostpointercapture",event=>finish(event,true));
+    element.addEventListener("click",event=>{
+      if (!suppressClick) return;
+      suppressClick=false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },true);
+  }
+
+  function togglePointer() {
+    if (document.pointerLockElement===canvas) {
+      document.exitPointerLock();
+      return;
+    }
+    if (blocked || typeof canvas.requestPointerLock!=="function") {
+      blocked=true;
+      onPointerMode(false,true);
+      return;
+    }
+    try {
+      const pending=canvas.requestPointerLock();
+      if (pending?.catch) void pending.catch(pointerError);
+    } catch {
+      pointerError();
+    }
+  }
+
+  function pointerError() {
+    blocked=true;
+    onPointerMode(false,true);
+  }
+
+  document.addEventListener("pointerlockerror",pointerError);
+  document.addEventListener("pointerlockchange",()=>{
+    const locked=document.pointerLockElement===canvas;
+    if (!locked && input==="lock") releaseGrip(true);
+    canvas.classList.toggle("look-locked",locked);
+    onPointerMode(locked,blocked);
+  });
+  document.addEventListener("mousemove",event=>{
+    if (document.pointerLockElement!==canvas) return;
+    if (input) onDrag(event.movementX,event.movementY);
+    else look(event.movementX,event.movementY);
+  });
+
+  canvas.addEventListener("pointerdown",event=>{
+    if (paused || drag || event.button!==0) return;
+    if (document.pointerLockElement===canvas) {
+      if (!(focus?.kind==="shop" && onUse())) beginGrip("lock");
+      return;
+    }
+    const rect=canvas.getBoundingClientRect();
+    const nearAim=Math.abs(event.clientX-rect.left-rect.width/2)<Math.min(100,rect.width*.18) &&
+      Math.abs(event.clientY-rect.top-rect.height/2)<Math.min(86,rect.height*.26);
+    const grabbing=nearAim && beginGrip("canvas");
+    canvas.setPointerCapture(event.pointerId);
+    drag={x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,id:event.pointerId,moved:false,grabbing};
+    canvas.classList.add("look-drag");
+  });
+  canvas.addEventListener("pointermove",event=>{
+    if (!drag || drag.id!==event.pointerId) return;
+    if (drag.grabbing && input==="canvas") {
+      onDrag(event.clientX-drag.x,event.clientY-drag.y);
+    } else if (!drag.grabbing) {
+      if (!drag.moved && Math.hypot(event.clientX-drag.startX,event.clientY-drag.startY)<4) return;
+      drag.moved=true;
+      look(event.clientX-drag.x,event.clientY-drag.y);
+    }
+    drag.x=event.clientX;
+    drag.y=event.clientY;
+  });
+  canvas.addEventListener("pointerup",event=>{
+    if (!drag || drag.id!==event.pointerId) return;
+    if (drag.grabbing) {
+      if (input==="canvas") releaseGrip();
+    } else if (!drag.moved) {
+      if (focus?.kind==="shop" && onUse()) return;
+      if (event.pointerType==="mouse" && !blocked) togglePointer();
+    }
+  });
+  canvas.addEventListener("lostpointercapture",event=>{
+    if (!drag || drag.id!==event.pointerId) return;
+    if (drag.grabbing && input==="canvas") releaseGrip(true);
+    drag=undefined;
+    canvas.classList.remove("look-drag");
+  });
+  window.addEventListener("pointerup",event=>{
+    if (input==="lock" && event.button===0) releaseGrip();
+  });
+
+  const observer=new ResizeObserver(()=>schedule(0));
+  observer.observe(canvas);
+  void visualAssets.then(()=>schedule(0));
+
+  function setDirection(key,pressed) {
+    if (!keyDirections[key]) return;
+    if (pressed) {
+      if (paused) return;
+      directions.add(key);
+      path=[];
+      destination=undefined;
+    } else directions.delete(key);
+    schedule(80);
+  }
+
+  window.addEventListener("keydown",event=>{
+    if (paused || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.code==="Escape" && input) {
+      releaseGrip(true);
+      return;
+    }
+    if (event.code==="KeyE") {
+      if (!event.repeat && ((focus?.kind==="shop" && onUse()) || beginGrip("keyboard"))) event.preventDefault();
+      return;
+    }
+    if (!keyDirections[event.code]) return;
+    event.preventDefault();
+    if (input==="keyboard" && event.code.startsWith("Arrow")) {
+      const [dx,dy]=keyDirections[event.code];
+      onDrag(dx*13,dy*13);
+      return;
+    }
+    if (input) return;
+    setDirection(event.code,true);
+  });
+  window.addEventListener("keyup",event=>{
+    if (event.code==="KeyE" && input==="keyboard") releaseGrip();
+    setDirection(event.code,false);
+  });
+  window.addEventListener("blur",()=>{
+    directions.clear();
+    releaseGrip(true);
+    schedule(80);
+  });
+
+  return {
+    update,
+    togglePointer,
+    setDirection,
+    bindGrip,
+    pause(value) {
+      paused=value;
+      directions.clear();
+      path=[];
+      destination=undefined;
+      if (value) {
+        releaseGrip(true);
+        if (document.pointerLockElement===canvas) document.exitPointerLock();
+      }
+      schedule(80);
+    },
+    isNearShop:()=>shopNear,
+    setGesture(value) {
+      gesture=value;
+      schedule(190);
+    },
+    getNearby:()=>focus?.reachable ? focus : undefined,
+    getFocus:()=>focus,
+    review() {
+      releaseGrip(true);
+      directions.clear();
+      path=[];
+      destination=undefined;
+      const dx=-.90-position.x;
+      const dz=-2.05-position.z;
+      yaw=Math.atan2(dx,-dz);
+      pitch=-.38;
+      schedule(80);
+    },
+    reset() {
+      releaseGrip(true);
+      yaw=spawn.yaw;
+      pitch=spawn.pitch;
+      path=[];
+      destination=undefined;
+      schedule(0);
+    },
+    goTo(kind,type,id) {
+      if (kind==="shop") return;
+      releaseGrip(true);
+      const options=targets.filter(item=>item.kind===kind && item.type===type &&
+        (kind!=="work" || state.jobs[type].stock[item.id]));
+      const point=options.find(item=>item.id===id) ??
+        options.sort((a,b)=>Math.hypot(a.x-position.x,a.z-position.z)-Math.hypot(b.x-position.x,b.z-position.z))[0];
+      if (!point) return;
+      const {standX,standZ}=point;
+      path=[];
+      if (position.x>3.72 && position.z>3.19) path.push({x:3.49,z:position.z});
+      path.push({x:standX,z:standZ});
+      destination=point;
+      aimAt(point);
+      schedule();
+    },
+  };
+}

@@ -1,0 +1,138 @@
+body.immersive { margin:0; overflow:hidden; background:#293d35; }
+.immersive .top,.immersive .intro,.immersive .side,.immersive .footer,
+.immersive .action-tray,.immersive .sorting,.immersive .stage-label { display:none; }
+.immersive .stage {
+  position:fixed; inset:0; width:100%; height:100%; height:100dvh; max-width:none;
+  border:0; border-radius:0; aspect-ratio:auto; background:#8c9c79;
+}
+.immersive .stage:fullscreen { width:100vw; height:100vh; }
+.immersive #scene-3d { width:100%; height:100%; }
+.immersive .game-hud { position:absolute; inset:0; z-index:4; pointer-events:none; }
+.immersive .game-hud button { pointer-events:auto; }
+.hud-area,.hud-controls>button,.hud-tools,.immersive .view-tools,.immersive .view-hint,
+.immersive .carry-hud,.immersive .touch-hint,.immersive .toast {
+  background:linear-gradient(145deg,#28483dec,#182d28f2); color:#fff6dd; border:1px solid #e9dfb549;
+  box-shadow:0 3px 13px #18282046,inset 0 1px #f5e3b314;
+}
+.hud-area { position:absolute; inset:18px auto auto 18px; display:grid; min-width:200px; gap:5px; padding:10px 12px 9px; border-radius:10px; }
+.hud-area strong { font-size:16px; letter-spacing:-.045em; }
+.hud-area span { color:#e1e8d5; font-size:11px; font-variant-numeric:tabular-nums; }
+.hud-track { height:4px; overflow:hidden; border-radius:5px; background:#eaf1d842; }
+.hud-track div { height:100%; width:0; border-radius:5px; background:linear-gradient(90deg,#dcb257,#ffe09b); transition:width .2s ease; }
+.hud-area #hud-cleanup { color:#fff4d0; font-weight:850; }
+.hud-area #hud-entrance { color:#c5e8b9; }
+.hud-area #hud-count { opacity:.82; }
+.hud-track.hud-sorted-track { height:2px; }
+.hud-processing { display:grid; gap:4px; border-top:1px solid #d8ead046; padding-top:5px; }
+.hud-processing .hud-track { height:3px; }
+.hud-processing .hud-track div { background:#95d9bb; }
+.hud-area #hud-line,.hud-area #hud-automation { color:#c4e9d8; }
+.hud-area #hud-payment { color:#ffe0a2; font-weight:800; }
+.hud-area #hud-checkpoint { color:#f5d690; }
+.hud-exit { display:grid; grid-template-columns:max-content 1fr; align-items:center; gap:7px; margin-top:2px; padding-top:6px; border-top:1px solid #d8ead046; }
+#hud-next { border:1px solid #f2ce73; border-radius:5px; padding:4px 6px; background:#ffdf8d; color:#344131; font-size:11px; font-weight:850; white-space:nowrap; }
+#hud-next:disabled { border-color:#a4b5a371; background:#466252; color:#ecf1df; }
+#hud-exit-status { font-size:10px; overflow-wrap:normal; }
+.hud-area[data-clean="true"] { background:#2b583ce9; border-color:#e1f1a7; }
+.hud-area[data-clean="true"] #hud-cleanup-fill { background:#c7ea96; }
+.hud-controls { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:stretch; gap:6px; position:absolute; top:18px; right:18px; max-width:calc(100% - 222px); }
+.hud-controls>button { border-radius:8px; padding:6px 8px; font-size:11px; font-weight:800; min-height:33px; white-space:nowrap; }
+.hud-controls>button:hover { background:#446453; }
+#hud-shop[data-near="true"] { background:#4a693f; border-color:#d8e8a8; }
+#hud-shop kbd { padding:1px 3px; background:#f9e49e; color:#354332; border-radius:3px; margin-right:3px; }
+#hud-full { font-size:17px; min-width:34px; line-height:1; }
+.immersive .wallet { min-height:33px; border-color:#eee4bd; background:#fbebbb; border-radius:8px; }
+.immersive .wallet .coin { width:18px; height:18px; }
+.immersive .sound { width:33px; font-size:16px; }
+.immersive .view-tools { position:static; align-items:stretch; z-index:auto; gap:2px; padding:2px; min-height:33px; box-shadow:none; }
+.immersive .view-tools button { min-height:27px; }
+.immersive .view-tools button:hover,.immersive .view-tools button[aria-pressed="true"] { color:#1f3c2c; }
+.hud-bottom { position:absolute; inset:auto 18px 18px; display:flex; justify-content:space-between; align-items:flex-end; gap:12px; }
+.hud-tools { border-radius:8px; padding:7px 9px; font-size:11px; font-weight:700; }
+.hud-tools button { margin-left:8px; border:0; background:#ffdd7a; border-radius:4px; font-size:11px; padding:4px; }
+#hud-review { background:#e3f0d5; color:#2d503a; }
+.immersive .hud-skills #skill-list { display:flex; gap:6px; margin:0; }
+.immersive .hud-skills { display:flex; gap:6px; }
+.immersive .skill-button { min-width:119px; background:#f6f0d8ef; }
+.immersive .skill-button:disabled { opacity:.85; }
+#scan-toggle[aria-pressed="true"] { background:#cef0dc; border-color:#60ab87; }
+.scan-guide { position:absolute; top:calc(50% - 78px); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:7px; padding:5px 9px; border:1px solid #81c9a6; border-radius:8px; background:#17392eea; color:#f1ffef; box-shadow:0 4px 18px #1835264d; }
+.scan-guide strong { font-size:12px; }
+#scan-direction { min-width:23px; font-size:19px; color:#b5eccc; text-align:center; }
+.immersive .aim-prompt { top:calc(50% + 19px); padding:6px 9px; font-size:13px; border:1px solid #fcf0c930; box-shadow:0 2px 6px #16261d35; }
+.immersive .carry-hud { right:18px; bottom:78px; }
+.immersive .carry-slots { display:grid; gap:5px; padding:6px 8px; }
+.carry-slots strong { font-size:10px; color:#e4ebd5; }
+.carry-pockets { display:flex; flex-wrap:wrap; gap:4px; }
+.carry-pockets span {
+  font-size:10px; line-height:1.35; padding:4px 6px; border-left:3px solid var(--pocket-color,#a4b498);
+  border-radius:4px; background:#fcf3d91b; white-space:nowrap;
+}
+.carry-pockets .empty-pocket { color:#d0ddc6; background:#16261b43; }
+.carry-slots[data-target="paper"] [data-material="paper"],
+.carry-slots[data-target="plastic"] [data-material="plastic"],
+.carry-slots[data-target="metal"] [data-material="metal"] {
+  background:#fbefc9;
+  color:#344838;
+}
+.immersive .view-hint { left:18px; bottom:60px; padding:5px 7px; }
+.immersive .toast { bottom:76px; z-index:5; }
+.workshop { width:min(630px,calc(100% - 30px)); max-height:calc(100% - 34px); border:1px solid #d7cfb4; border-radius:15px; padding:0; background:#fffdf4; color:var(--ink); box-shadow:0 12px 60px #17261965; }
+.workshop::backdrop { background:#161f1b9f; }
+.workshop-inner { position:relative; }
+.workshop #workshop-stock .shop { padding:18px; border:0; box-shadow:none; }
+.workshop #shop-title { font-size:22px; padding-right:35px; }
+.workshop .shop-close { position:absolute; z-index:1; right:10px; top:10px; width:34px; height:34px; border-radius:8px; border:1px solid #dedfcb; background:#faf9ef; font-size:23px; line-height:1; }
+.workshop .machine-upgrade { padding:10px; }
+.workshop .upgrade { min-height:53px; }
+.workshop .upgrade strong { font-size:12px; }
+.workshop .upgrade p,.workshop .machine-upgrade small { font-size:11px; }
+.workshop .buy { min-width:70px; min-height:32px; font-size:11px; }
+.workshop-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 18px; background:#f0efd9; color:#37463b; font-size:12px; }
+.workshop-footer button { border:0; background:#315d46; border-radius:6px; padding:7px 12px; font-size:12px; color:#fffbea; font-weight:800; }
+.recap { width:min(455px,calc(100% - 30px)); max-height:calc(100% - 26px); padding:0; overflow:auto; border:1px solid #a4bba9; border-radius:16px; color:#273f33; background:#fffdf2; box-shadow:0 12px 60px #142d226b; }
+.recap::backdrop { background:#17251d91; }
+.recap-header { padding:19px 21px 16px; background:linear-gradient(120deg,#284d3b,#335c43); color:#fffbe9; }
+.recap-header p { margin:0; color:#c8e7d2; font-size:12px; }
+.recap-header h2 { margin:4px 0 5px; font-size:24px; letter-spacing:-.04em; }
+.recap-header span { color:#f7dfa0; font-size:12px; font-weight:800; }
+.recap-body { padding:16px 21px; }
+.recap-materials { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:0 0 12px; }
+.recap-materials div { padding:8px 9px; border:1px solid #e0e3cf; border-top:3px solid var(--material-color); border-radius:7px; background:#f2f4e9; }
+.recap-materials dt,.recap-points dt { font-size:12px; }
+.recap-materials dd { margin:3px 0 0; font-size:16px; font-weight:850; }
+.recap-points { margin:0; }
+.recap-points div { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #e8ebdc; }
+.recap-points dd { margin:0; font-size:12px; font-variant-numeric:tabular-nums; font-weight:800; }
+.recap-points .recap-total { color:#255039; border-bottom:0; font-weight:850; padding-top:8px; }
+.recap-actions { display:flex; justify-content:flex-end; gap:7px; padding:10px 21px; background:#eef0e1; }
+.recap-actions button { min-height:36px; border:1px solid #adba9e; border-radius:6px; padding:5px 10px; color:#294636; background:#fffdef; font-size:12px; font-weight:800; }
+.recap-actions #recap-next { border-color:#315d46; color:#fffbe9; background:#315d46; }
+@media (pointer:coarse),(max-width:680px) {
+  .immersive #view-tools { display:none; }
+  .immersive #view-hint { display:none; }
+  .hud-area { top:10px; left:9px; min-width:133px; max-width:46%; padding:7px; }
+  .hud-area strong { font-size:12px; }
+  .hud-area span { font-size:9px; }
+  .hud-exit { grid-template-columns:1fr; gap:3px; }
+  #hud-next { justify-self:start; font-size:9px; }
+  #hud-exit-status { font-size:9px; }
+  .hud-controls { top:10px; right:9px; max-width:57%; gap:4px; }
+  .hud-controls>button { min-height:30px; padding:4px 6px; font-size:10px; }
+  .hud-controls .wallet { min-height:30px; padding:0 5px; gap:4px; font-size:12px; }
+  .hud-bottom { inset:auto 9px 9px; justify-content:center; }
+  .hud-tools { position:absolute; left:0; bottom:98px; font-size:9px; }
+  .immersive .hud-skills { display:grid; position:fixed; right:9px; top:54px; gap:4px; }
+  .immersive .hud-skills #skill-list { display:grid; gap:4px; }
+  .immersive .skill-button { min-width:89px; padding:3px; font-size:9px; }
+  .immersive .skill-button small { font-size:8px; line-height:1.2; }
+  .immersive .skill-button kbd { font-size:8px; padding:2px; }
+  .immersive .carry-hud { right:9px; bottom:97px; }
+  .immersive .carry-slots { max-width:66vw; }
+  .carry-pockets span { font-size:9px; padding:3px 5px; }
+  .immersive .touch-hint { left:10px; top:76px; transform:none; font-size:9px; padding:4px 5px; }
+  .immersive .move-pad { bottom:34px; }
+  .immersive .touch-work { bottom:39px; }
+  .immersive .aim-prompt { font-size:11px; }
+  .immersive .toast { bottom:125px; }
+}

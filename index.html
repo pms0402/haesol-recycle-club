@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6ed">
+  <title>분리수거 클럽</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="immersive.css">
+  <script type="module" src="game.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">♻</span><span>분리수거 클럽</span></div>
+      <div class="top-controls">
+        <div class="wallet" aria-label="보유 포인트"><span class="coin" aria-hidden="true">P</span><strong id="balance">0</strong><span class="currency">P</span></div>
+        <button class="sound" id="sound" type="button" aria-label="소리 켜기" aria-pressed="false"><span aria-hidden="true">♪</span></button>
+      </div>
+    </div>
+  </header>
+  <main class="layout">
+    <header class="intro">
+      <div class="place-line"><span class="place-dot"></span><span id="area">해솔아파트</span></div>
+      <h1 id="location">아파트 분리수거장</h1>
+      <p id="subtitle">종이 더미부터 치우고, 포인트를 모아 수거 장비를 사요.</p>
+    </header>
+    <div class="board">
+      <section class="work" aria-label="재활용품 더미">
+        <div class="stage">
+          <canvas id="scene" width="1680" height="880" aria-hidden="true"></canvas>
+          <canvas id="scene-3d" aria-hidden="true" hidden></canvas>
+          <div id="game-hud" class="game-hud" hidden>
+            <div class="hud-area" id="hud-area">
+              <strong id="hud-location"></strong>
+              <span id="hud-section"></span>
+              <span id="hud-cleanup"></span>
+              <div class="hud-track"><div id="hud-cleanup-fill"></div></div>
+              <span id="hud-entrance"></span>
+              <span id="hud-count"></span>
+              <div class="hud-track hud-sorted-track"><div id="hud-fill"></div></div>
+              <span id="hud-checkpoint" hidden></span>
+              <div class="hud-processing" id="hud-processing" hidden>
+                <span id="hud-line"></span>
+                <div class="hud-track"><div id="hud-line-fill"></div></div>
+              </div>
+              <span id="hud-payment" hidden></span>
+              <span id="hud-automation" hidden></span>
+              <div class="hud-exit">
+                <button id="hud-next" type="button" aria-describedby="hud-exit-status" disabled>다음 작업장 →</button>
+                <span id="hud-exit-status"></span>
+              </div>
+            </div>
+            <div class="hud-controls" id="hud-controls">
+              <button id="hud-shop" type="button" aria-label="정비소 안내"><kbd>B</kbd> 정비소</button>
+              <button id="hud-full" type="button" aria-label="브라우저 전체화면">⛶</button>
+            </div>
+            <div class="hud-bottom">
+              <div id="hud-tools" class="hud-tools"><span id="hud-gear"></span><button type="button" id="hud-review" hidden>정리한 바닥 보기</button></div>
+              <div id="hud-skills" class="hud-skills" aria-label="스킬">
+                <button type="button" id="scan-toggle" class="skill-button" aria-pressed="false" disabled><kbd>F</kbd><strong>잔여물 탐지</strong><small></small></button>
+              </div>
+            </div>
+            <div class="scan-guide" id="scan-guide" hidden><span id="scan-direction" aria-hidden="true"></span><strong id="scan-bearing"></strong></div>
+          </div>
+          <dialog id="workshop" class="workshop" aria-labelledby="shop-title">
+            <div class="workshop-inner">
+              <button id="shop-close" class="shop-close" type="button" aria-label="정비소 닫기">×</button>
+              <div id="workshop-stock"></div>
+              <div class="workshop-footer"><span>보유 포인트 <strong id="workshop-money"></strong></span><button type="button" id="shop-return">현장으로</button></div>
+            </div>
+          </dialog>
+          <dialog id="recap" class="recap" aria-labelledby="recap-title">
+            <header class="recap-header">
+              <p id="recap-location"></p>
+              <h2 id="recap-title">구역 정산표</h2>
+              <span id="recap-status">남은 쓰레기 0개</span>
+            </header>
+            <div class="recap-body">
+              <dl id="recap-materials" class="recap-materials"></dl>
+              <dl id="recap-points" class="recap-points"></dl>
+            </div>
+            <form method="dialog" class="recap-actions">
+              <button type="submit" value="stay">현장에 남기</button>
+              <button type="button" id="recap-next">다음 구역 →</button>
+            </form>
+          </dialog>
+          <div class="stage-label"><span class="spark" aria-hidden="true">✦</span> 작업 구역</div>
+          <div class="stage-inputs" id="materials"></div>
+          <div class="effects" id="effects" aria-hidden="true"></div>
+          <div class="view-tools" id="view-tools" role="group" aria-label="카메라 조작" hidden>
+            <button type="button" id="view-mouse" aria-pressed="false">마우스 시점</button>
+            <button type="button" id="view-reset">시점 초기화</button>
+          </div>
+          <p class="view-hint" id="view-hint" hidden>화면 클릭으로 시점 고정 · WASD 이동 · 잡고 드래그</p>
+          <div class="reticle" id="reticle" aria-hidden="true" hidden></div>
+          <div class="carry-hud" id="carry-hud" hidden></div>
+          <div class="aim-prompt" id="aim-prompt" hidden><kbd id="aim-key"></kbd><span id="aim-label"></span><span id="gesture-meter" class="gesture-meter" hidden><span id="gesture-fill"></span></span></div>
+          <button class="touch-work" type="button" id="touch-work" hidden>잡고 밀기</button>
+          <p class="touch-hint" id="touch-hint" hidden>화면을 밀어 둘러보기</p>
+          <div class="move-pad" id="move-pad" role="group" aria-label="캐릭터 이동" hidden>
+            <button type="button" data-move="KeyW" aria-label="앞으로 이동">↑</button>
+            <button type="button" data-move="KeyA" aria-label="왼쪽으로 이동">←</button>
+            <button type="button" data-move="KeyS" aria-label="뒤로 이동">↓</button>
+            <button type="button" data-move="KeyD" aria-label="오른쪽으로 이동">→</button>
+          </div>
+        </div>
+        <div class="action-tray">
+          <div class="task-info">
+            <div class="task-icon" id="task-icon" aria-hidden="true"></div>
+            <div class="task-copy"><strong id="task-title"></strong><p id="task-hint"></p></div>
+          </div>
+          <button type="button" id="process" class="process"></button>
+        </div>
+        <section class="sorting" aria-labelledby="sorting-heading">
+          <div class="section-heading"><h2 id="sorting-heading">분리수거함</h2><span id="sort-hint">손질을 마치면 해당 수거함에 넣어요.</span></div>
+          <div class="bins" id="bins"></div>
+        </section>
+      </section>
+      <aside class="side">
+        <section class="card goal" aria-labelledby="goal-title">
+          <div class="card-heading"><h2 id="goal-title">이 구역의 재활용품</h2><span id="day" class="day">1구역</span></div>
+          <div class="goal-total"><strong id="done">0</strong><span id="total"></span></div>
+          <div id="progress" class="progress" role="progressbar" aria-label="구역 정리 진행도" aria-valuemin="0" aria-valuenow="0"><div id="progress-fill"></div></div>
+          <div class="counts" id="counts"></div>
+          <div class="day-end" id="day-end">
+            <p id="day-message"></p>
+            <button type="button" id="next-day" aria-describedby="day-message" disabled>다음 작업장 →</button>
+          </div>
+        </section>
+        <section class="card shop" aria-labelledby="shop-title">
+          <div class="card-heading"><h2 id="shop-title">현장 정비소</h2></div>
+          <div class="machine-upgrade">
+            <strong id="machine-name">맨손</strong>
+            <span id="machine-capacity">한 번에 1개</span>
+            <button type="button" id="machine-buy"></button>
+            <small id="machine-preview"></small>
+          </div>
+          <div class="industry-card">
+            <div class="industry-heading"><h3>재활용 처리장</h3><span id="workshop-capacity"></span></div>
+            <p id="workshop-line"></p>
+            <div class="industry-track"><div id="workshop-line-fill"></div></div>
+            <p id="workshop-queue" hidden></p>
+            <small>처리가 끝난 묶음만 포인트로 정산돼요.</small>
+            <div class="automation-settings">
+              <div><strong>자동화</strong><p id="workshop-automation"></p></div>
+              <button type="button" id="automation-switch" aria-label="자동화 가동" aria-pressed="false" disabled>미설치</button>
+            </div>
+          </div>
+          <div id="upgrades"></div>
+        </section>
+        <section class="card skill-card" aria-labelledby="skills-title">
+          <div class="card-heading"><h2 id="skills-title">스킬</h2></div>
+          <div id="skill-list"></div>
+        </section>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </aside>
+    </div>
+  </main>
+  <footer class="footer">진행 상황은 이 브라우저에 자동 저장돼요.</footer>
+</body>
+</html>

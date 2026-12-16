@@ -131,6 +131,7 @@ let fallbackContext;
 let stage;
 let grip;
 let fullscreenTried=false;
+let controlsTimer;
 let payment;
 let robotPlan;
 let robotReturn;
@@ -142,8 +143,9 @@ let scanning=false;
 const robotDock={x:3.40,z:3.61};
 const strokes = {up:[0,-1,"↑"],down:[0,1,"↓"],left:[-1,0,"←"],right:[1,0,"→"],scrub:[1,0,"↔"]};
 
-function announce(message) {
+function announce(message, showOnDesktop=false) {
   clearTimeout(toastTimer);
+  $("toast").dataset.guide=showOnDesktop;
   $("toast").textContent = message;
   toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 2400);
 }
@@ -584,12 +586,28 @@ function useSkill(id) {
 function openWorkshop() {
   if (!stage || $("workshop").open || $("recap").open) return false;
   if (!stage.isNearShop()) {
-    announce("정비소 가까이에서 열 수 있어요.");
+    announce("정비소 가까이에서 열 수 있어요.",true);
     return false;
   }
   stage.pause(true);
   $("workshop").showModal();
   return true;
+}
+
+function closeWorkshop() {
+  if (!$("workshop").open) return;
+  $("workshop").close();
+  stage.pause(false);
+}
+
+function showControls() {
+  const guide=$("controls-guide");
+  clearTimeout(controlsTimer);
+  if (!state.controlsSeen) {
+    state.controlsSeen=true;
+    save();
+  }
+  guide.hidden=!guide.hidden;
 }
 
 function enterFullscreen(toggle=false) {
@@ -653,6 +671,10 @@ function renderExit(remaining,finished) {
     $(id).disabled=!finished;
   }
   $("hud-exit-status").textContent=status;
+  $("hud-exit-status").parentElement.dataset.show=remaining===0;
+  if (finished && matchMedia("(pointer:fine)").matches) {
+    $("hud-next").textContent=lastSection() ? "Enter · 구역 정산표" : "Enter · 다음 작업장";
+  }
   $("day-message").textContent=status;
 }
 
@@ -1085,11 +1107,13 @@ setInterval(renderSkills,700);
 window.addEventListener("keydown",event=>{
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || $("recap").open) return;
   if (event.code==="KeyB" && stage) {
-    if ($("workshop").open) $("workshop").close();
+    if ($("workshop").open) closeWorkshop();
     else openWorkshop();
     return;
   }
   if ($("workshop").open) return;
+  if (event.code==="KeyH" && stage && matchMedia("(pointer:fine)").matches) showControls();
+  if (event.code==="KeyG" && stage) enterFullscreen(true);
   if (event.code==="Enter" && stage && allDone() && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
     advanceOrRecap();
@@ -1285,6 +1309,13 @@ function startStage() {
         $("hud-shop").setAttribute("aria-label",near ? "정비소 열기" : "정비소 안내");
       },
       onPointerMode(locked,blocked) {
+        if (locked && !state.controlsSeen) {
+          state.controlsSeen=true;
+          controlsTimer=setTimeout(()=>{$("controls-guide").hidden=true;},20000);
+          save();
+        }
+        $("pointer-resume").hidden=locked;
+        $("pointer-resume").textContent=blocked ? "클릭해서 시점 다시 고정" : "클릭해서 시점 고정";
         $("view-mouse").textContent=locked ? "시점 고정 중" : "마우스 시점";
         $("view-mouse").setAttribute("aria-pressed",locked);
         $("view-mouse").disabled=locked;
@@ -1307,6 +1338,10 @@ function startStage() {
     $("touch-work").hidden=false;
     $("touch-hint").hidden=false;
     $("game-hud").hidden=false;
+    $("pointer-resume").hidden=document.pointerLockElement===canvas;
+    if (matchMedia("(pointer:fine)").matches && !state.controlsSeen) {
+      $("controls-guide").hidden=false;
+    }
     $("hud-controls").prepend(document.querySelector(".wallet"),$("sound"));
     $("hud-controls").append($("view-tools"));
     $("workshop-stock").append(document.querySelector(".card.shop"));
@@ -1318,12 +1353,13 @@ function startStage() {
     canvas.addEventListener("pointerup",()=>enterFullscreen(),{once:true});
     $("hud-full").addEventListener("click",()=>enterFullscreen(true));
     $("hud-shop").addEventListener("click",openWorkshop);
-    $("shop-close").addEventListener("click",()=>$("workshop").close());
-    $("shop-return").addEventListener("click",()=>$("workshop").close());
+    $("shop-close").addEventListener("click",closeWorkshop);
+    $("shop-return").addEventListener("click",closeWorkshop);
     $("workshop").addEventListener("close",()=>stage.pause(false));
     $("hud-next").addEventListener("click",advanceOrRecap);
     $("hud-review").addEventListener("click",()=>stage.review());
     $("view-mouse").addEventListener("click",() => stage.lockPointer());
+    $("pointer-resume").addEventListener("click",()=>stage.lockPointer());
     $("view-reset").addEventListener("click",() => stage.reset());
     $("view-reset").addEventListener("pointerup",event=>{
       if (event.pointerType==="touch") stage.reset();

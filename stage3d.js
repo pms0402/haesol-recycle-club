@@ -146,6 +146,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let lastHeight=0;
   let drag;
   let blocked=false;
+  let workshopUnlockPending=false;
   let requesting=false;
   const mouseAvailable=()=>matchMedia("(any-pointer: fine)").matches;
   let actionAt=-1000;
@@ -643,6 +644,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (!locked && input==="lock") releaseGrip(true);
     canvas.classList.toggle("look-locked",locked);
     onPointerMode(locked,blocked);
+    if (!locked && workshopUnlockPending) {
+      workshopUnlockPending=false;
+      if (!paused && navigator.userActivation?.isActive) lockPointer();
+    }
   });
   if (mouseAvailable() && navigator.userActivation?.isActive) lockPointer();
   document.addEventListener("mousemove",event=>{
@@ -760,6 +765,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     setDirection,
     bindGrip,
     pause(value, unlock=true) {
+      if (paused===value) return;
       paused=value;
       directions.clear();
       sprintInputs.clear();
@@ -767,7 +773,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       destination=undefined;
       if (value) {
         releaseGrip(true);
-        if (unlock && document.pointerLockElement===canvas) document.exitPointerLock();
+        if (unlock && document.pointerLockElement===canvas) {
+          workshopUnlockPending=true;
+          document.exitPointerLock();
+        }
       } else if (mouseAvailable()) {
         lockPointer();
       }

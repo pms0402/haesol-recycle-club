@@ -1,8 +1,8 @@
 const definitions={
   paper:[
-    ["parcel","택배 상자","box","tape",[1.30,.83,1.04],"#c89b64","#e5c17e","HAESOL"],
+    ["parcel","택배 상자","box","tape",[1.30,.83,1.04],"#b08b65","#c9ab79","HAESOL"],
     ["folded-board","접은 골판지","folded","pick",[1.33,.20,.88],"#b38a58","#ead299",""],
-    ["snack-box","과자 상자","box","press",[.80,.98,.38],"#e7a24e","#ffdd93","바삭"],
+    ["snack-box","과자 상자","box","press",[.80,.98,.38],"#cc934f","#e0bf82","바삭"],
     ["paper-bag","종이봉투","bag","press",[.93,1.27,.54],"#bd9465","#4f7965","시장"],
     ["newspaper","신문지 묶음","print","pick",[1.09,.23,.72],"#dedace","#434941","해솔일보"],
     ["egg-tray","종이 달걀판","eggs","press",[1.24,.32,.72],"#a99e91","#e2d7bb",""],

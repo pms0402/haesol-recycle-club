@@ -47,9 +47,9 @@ function noisePattern(c,seed,opacity) {
 }
 
 const yardColors=[
-  {tile:[194,193,172],joint:"#797e6f",line:"#c8993c"},
-  {tile:[194,169,143],joint:"#887966",line:"#cc943c"},
-  {tile:[169,185,181],joint:"#65817d",line:"#d1aa4a"},
+  {tile:[173,172,166],joint:"#74736f",line:"#c8993c"},
+  {tile:[182,169,155],joint:"#887966",line:"#cc943c"},
+  {tile:[165,172,175],joint:"#6e777a",line:"#d1aa4a"},
 ];
 
 export function pavingTexture(zone) {
@@ -97,19 +97,26 @@ export function pavingTexture(zone) {
       const stroke=(x,z,x2,z2)=>{
         c.beginPath();c.moveTo(...at(x,z));c.lineTo(...at(x2,z2));c.stroke();
       };
+      const coat=(left,top,right,bottom,color)=>{
+        const [x,y]=at(left,top);
+        const [x2,y2]=at(right,bottom);
+        c.fillStyle=color;
+        c.fillRect(x,y,x2-x,y2-y);
+      };
+      coat(3.55,.06,5.05,3.45,"#62574326");
+      coat(3.24,-3.52,5.10,-1.92,"#6c60492b");
       c.strokeStyle=colors.line;
-      c.fillStyle=colors.line;
-      c.lineWidth=7;
-      c.globalAlpha=.83;
+      c.lineWidth=8;
       stroke(3.55,.06,3.55,3.45);
       stroke(3.55,3.45,5.05,3.45);
       stroke(3.55,.06,5.05,.06);
       stroke(3.24,-3.52,3.24,-1.92);
       stroke(3.24,-1.92,5.10,-1.92);
-      for(let n=0;n<5;n++) stroke(3.38+n*.27,-1.91,3.52+n*.27,-1.78);
-      c.strokeStyle="#e3ddc2";
-      c.lineWidth=4;
-      c.setLineDash([22,18]);
+      for(let n=0;n<6;n++) stroke(3.33+n*.28,-1.92,3.48+n*.28,-1.78);
+      c.lineWidth=6;
+      c.strokeStyle="#e7d28c";
+      c.setLineDash([46,22]);
+      stroke(-5.63,-8.72,-5.63,3.84);
       stroke(-5.50,2.83,.85,2.83);
       c.setLineDash([]);
       c.globalAlpha=1;
@@ -211,17 +218,17 @@ export function shadowTexture() {
 export function reflectionMap(renderer) {
   const sky=texture(256,128,(c,w,h)=>{
     const ramp=c.createLinearGradient(0,0,0,h);
-    ramp.addColorStop(0,"#82bad2");
-    ramp.addColorStop(.40,"#cee5e7");
-    ramp.addColorStop(.53,"#fff1cb");
-    ramp.addColorStop(.62,"#a3a98d");
-    ramp.addColorStop(1,"#705d4e");
+    ramp.addColorStop(0,"#9ab5c7");
+    ramp.addColorStop(.40,"#d9e0e7");
+    ramp.addColorStop(.53,"#eee8df");
+    ramp.addColorStop(.62,"#acaaa3");
+    ramp.addColorStop(1,"#777069");
     c.fillStyle=ramp;
     c.fillRect(0,0,w,h);
     const shine=c.createRadialGradient(92,26,4,92,26,41);
     shine.addColorStop(0,"#ffffff");
-    shine.addColorStop(.38,"#fff4d2");
-    shine.addColorStop(1,"rgba(255,235,186,0)");
+    shine.addColorStop(.38,"#fff7ee");
+    shine.addColorStop(1,"rgba(255,247,238,0)");
     c.fillStyle=shine;
     c.fillRect(48,0,90,69);
   });

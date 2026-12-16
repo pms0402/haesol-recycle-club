@@ -103,9 +103,9 @@ function bevel(parent,x,y,z,w,h,d,mat,r=.035,shadow=true) {
 }
 
 const yards=[
-  {wall:"#cfcbbb",stripe:"#7b9284",frame:"#435f59",mount:"#e2b969",tag:"해솔아파트",back:"#aab8b2"},
+  {wall:"#c5c3be",stripe:"#787c79",frame:"#424948",mount:"#e2b969",tag:"해솔아파트",back:"#aab8b2"},
   {wall:"#dbc3a7",stripe:"#8b7b63",frame:"#615947",mount:"#e2b16e",tag:"공동 수거 마당",back:"#c1a391"},
-  {wall:"#c4d0ca",stripe:"#6d8684",frame:"#3b5962",mount:"#ddbb75",tag:"자원 집하장",back:"#8ea7a9"},
+  {wall:"#bfc7cd",stripe:"#727e87",frame:"#424e59",mount:"#ddbb75",tag:"자원 집하장",back:"#8ea7a9"},
 ];
 
 function skyline(parent,zone) {
@@ -226,7 +226,7 @@ export function makeRoom(parent, zone) {
     ball(shop,-.65+col*.118,1.16+row*.132,-.411,.013,.013,.004,"#273f38").castShadow=false;
   }
   bevel(shop,0,1.93,-.437,1.60,.37,.124,"#3b5347",.028);
-  placard(shop,0,1.93,-.369,1.49,.30,"정비소","#f5cf73","#384732");
+  placard(shop,0,1.93,-.369,1.49,.30,"현장 정비소","#d5ba82","#2a2925");
   for (const x of [-.57,-.19,.19,.57]) {
     bevel(shop,x,.49,.542,.32,.272,.079,"#527f73",.012,false);
     bevel(shop,x,.52,.586,.116,.038,.056,"#d9b678",.01,false);

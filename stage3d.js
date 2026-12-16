@@ -34,16 +34,16 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   renderer.shadowMap.autoUpdate=false;
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.03;
+  renderer.toneMappingExposure=.94;
 
   const scene=new THREE.Scene();
-  scene.background=new THREE.Color("#b9d5df");
-  scene.fog=new THREE.Fog("#b9d5df",11,37);
-  scene.add(new THREE.HemisphereLight("#e5f4ff","#af9b75",1.36));
+  scene.background=new THREE.Color("#becbd3");
+  scene.fog=new THREE.Fog("#becbd3",11,37);
+  scene.add(new THREE.HemisphereLight("#edf2f6","#a6a39d",1.06));
   const reflection=reflectionMap(renderer);
   scene.environment=reflection.texture;
-  scene.environmentIntensity=.54;
-  const sun=new THREE.DirectionalLight("#ffe2a9",2.98);
+  scene.environmentIntensity=.45;
+  const sun=new THREE.DirectionalLight("#fff4e8",2.75);
   sun.position.set(-4.65,9.3,5.8);
   sun.target.position.set(.58,.30,-1.70);
   sun.castShadow=true;
@@ -111,8 +111,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let basketPieces;
   handsScene.environment=reflection.texture;
   handsScene.environmentIntensity=.46;
-  handsScene.add(new THREE.HemisphereLight("#eef7ff","#9b8a68",1.72));
-  const handsLight=new THREE.DirectionalLight("#fff5d9",1.4);
+  handsScene.add(new THREE.HemisphereLight("#edf2f6","#a6a39d",1.53));
+  const handsLight=new THREE.DirectionalLight("#fff4e8",1.3);
   handsLight.position.set(-1,1,1);
   handsScene.add(handsLight);
 

@@ -20,8 +20,8 @@ const locations = [
   {area: "지역 자원 회수", name: "대형 자원 집하장", subtitle: "장비와 스킬로 더미 전체를 여러 번에 나눠 처리해요.", bonus:1000},
 ];
 const skills={
-  sweep:{name:"쓸어 담기",key:"Q",seconds:24,description:"다음에 줍는 개수 한도 ×4",lock:"2개를 배출하면 해금"},
-  wash:{name:"고압 분사",key:"R",seconds:18,description:"다음 세척을 한 방향으로 끝내요.",lock:"첫 세척을 마치면 해금"},
+  sweep:{name:"쓸어 담기",key:"Q",icon:"sweep",seconds:24,description:"다음에 줍는 개수 한도 ×4",lock:"2개를 배출하면 해금"},
+  wash:{name:"고압 분사",key:"R",icon:"spray",seconds:18,description:"다음 세척을 한 방향으로 끝내요.",lock:"첫 세척을 마치면 해금"},
 };
 const format=new Intl.NumberFormat("ko-KR");
 const number=value=>format.format(value);
@@ -911,18 +911,34 @@ for (const [type,item] of Object.entries(materials)) {
   $("counts").append(count);
   refs.counts[type] = count.querySelector("strong");
 }
+const upgradeFilters=[];
 for (const [title,tools] of equipmentGroups) {
   const section=document.createElement("section");
   section.className="upgrade-section";
   const heading=document.createElement("h3");
   heading.textContent=title;
   section.append(heading);
+  const filter=document.createElement("button");
+  filter.type="button";
+  filter.className="upgrade-filter";
+  filter.textContent=title;
+  filter.setAttribute("aria-pressed",upgradeFilters.length===0);
+  section.dataset.selected=upgradeFilters.length===0;
+  filter.addEventListener("click",()=>{
+    for (const entry of upgradeFilters) {
+      entry.filter.setAttribute("aria-pressed",entry.filter===filter);
+      entry.section.dataset.selected=entry.filter===filter;
+    }
+  });
+  upgradeFilters.push({filter,section});
+  $("upgrade-filters").append(filter);
   for (const tool of tools) {
     const upgrade=upgrades[tool];
     const row=document.createElement("div");
     row.className="upgrade";
-    row.innerHTML='<span class="tool-icon"></span><div class="upgrade-copy"><strong></strong><p></p></div>'+
-      '<button type="button" class="buy"></button>';
+    row.innerHTML='<span class="tool-icon" aria-hidden="true"></span>'+
+      '<div class="upgrade-copy"><strong></strong><p></p><span class="upgrade-effect"></span></div>'+
+      '<span class="upgrade-level"></span><button type="button" class="buy"></button>';
     row.firstElementChild.append(icon(upgrade.icon));
     const button=row.querySelector("button");
     button.addEventListener("click",()=>buy(tool));
@@ -937,6 +953,11 @@ for (const [id,skill] of Object.entries(skills)) {
   button.type="button";
   button.className="skill-button";
   button.innerHTML="<kbd>"+skill.key+"</kbd><strong>"+skill.name+"</strong><small></small>";
+  button.setAttribute("aria-label",skill.name);
+  button.setAttribute("aria-keyshortcuts",skill.key);
+  const picture=icon(skill.icon);
+  picture.classList.add("skill-icon");
+  button.append(picture);
   button.addEventListener("click",()=>useSkill(id));
   $("skill-list").append(button);
   refs.skills[id]=button;
@@ -948,6 +969,7 @@ function renderSkills() {
     const unlocked=unlockedSkill(id);
     const seconds=Math.max(0,Math.ceil(((state.cooldowns[id] ?? 0)-Date.now())/1000));
     button.disabled=!unlocked || Boolean(state.charges[id]) || seconds>0;
+    button.dataset.charged=Boolean(state.charges[id]);
     button.querySelector("small").textContent=!unlocked ? skill.lock :
       state.charges[id] ? "준비됨 · "+skill.description :
       seconds ? seconds+"초 뒤 다시 사용" : skill.description;
@@ -1048,6 +1070,9 @@ $("automation-switch").addEventListener("click",()=>{
   render();
 });
 $("machine-buy").addEventListener("click",buyMachine);
+const scanIcon=icon("scanner");
+scanIcon.classList.add("skill-icon");
+$("scan-toggle").append(scanIcon);
 $("scan-toggle").addEventListener("click",toggleScanner);
 $("recap").addEventListener("keydown",event=>{
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1065,6 +1090,11 @@ window.addEventListener("keydown",event=>{
     return;
   }
   if ($("workshop").open) return;
+  if (event.code==="Enter" && stage && allDone() && !(event.target instanceof HTMLButtonElement)) {
+    event.preventDefault();
+    advanceOrRecap();
+    return;
+  }
   if (event.code==="KeyF" && stage) {
     toggleScanner();
     return;
@@ -1084,7 +1114,7 @@ function render() {
   $("machine-name").textContent=machine().name;
   $("machine-capacity").textContent="한 번에 최대 "+number(machine().capacity)+"개 · 기본 적재 "+litres(machine().volume);
   const next=nextMachine();
-  $("machine-buy").textContent=next ? number(next.cost)+" P" : "최고 등급";
+  $("machine-buy").textContent=next ? "구매 · "+number(next.cost)+" P" : "최고 등급";
   $("machine-buy").disabled=!next || state.money<next.cost;
   $("machine-buy").setAttribute("aria-label",next ? next.name+" 구매 "+number(next.cost)+" 포인트" : "최고 등급");
   $("machine-preview").textContent=next ? next.name+" · 최대 "+number(next.capacity)+"개 · "+litres(next.volume) : "최대 등급 장비를 장착했어요.";
@@ -1115,8 +1145,11 @@ function render() {
     const current=upgradeEffect(tool,level);
     const next=cost===undefined ? "" : " → "+upgradeEffect(tool,level+1);
     const perk=tool==="robot" ? " · "+robotPerks[Math.min(level+1,upgrade.costs.length)] : "";
-    button.closest(".upgrade").querySelector("p").textContent=upgrade.description+" · "+current+next+perk;
-    button.closest(".upgrade").querySelector("strong").textContent=upgrade.name+" · "+level+"/"+upgrade.costs.length+"단계";
+    const row=button.closest(".upgrade");
+    row.querySelector("p").textContent=upgrade.description;
+    row.querySelector("strong").textContent=upgrade.name;
+    row.querySelector(".upgrade-effect").textContent=current+next+perk;
+    row.querySelector(".upgrade-level").textContent=level+" / "+upgrade.costs.length+"단계";
     button.textContent=cost===undefined ? "최고 등급" : number(cost)+" P";
     button.setAttribute("aria-label",upgrade.name+" 강화"+(cost===undefined ? " 완료" : " "+number(cost)+" 포인트"));
     button.disabled=cost===undefined || state.money<cost;
@@ -1133,8 +1166,10 @@ function render() {
   renderScanner(clean);
   $("hud-area").dataset.clean=clean.visible===clean.total;
   $("hud-cleanup").textContent=clean.visible===clean.total ? "작업장 바닥 정리 완료" :
-    "이 작업장 정리 "+number(clean.visible)+" / "+number(clean.total)+"개";
-  $("hud-cleanup-fill").style.width=(clean.visible/clean.total*100)+"%";
+    "바닥 정리 "+number(clean.visible)+" / "+number(clean.total)+"개";
+  const percent=clean.total ? clean.visible/clean.total*100 : 100;
+  $("field-percent").textContent=Math.floor(percent)+"%";
+  $("hud-cleanup-fill").style.width=percent+"%";
   $("hud-review").hidden=clean.visible!==clean.total;
   $("hud-entrance").textContent=clean.entrance===clean.entranceTotal ? "✓ 입구 정리 완료" :
     "입구 바닥 "+number(clean.entrance)+" / "+number(clean.entranceTotal);
@@ -1275,6 +1310,8 @@ function startStage() {
     $("hud-controls").prepend(document.querySelector(".wallet"),$("sound"));
     $("hud-controls").append($("view-tools"));
     $("workshop-stock").append(document.querySelector(".card.shop"));
+    $("shop-close").hidden=false;
+    $("upgrade-filters").hidden=false;
     $("hud-skills").prepend($("skill-list"));
     canvas.closest(".stage").append($("toast"));
     canvas.closest(".stage").classList.add("is-3d");

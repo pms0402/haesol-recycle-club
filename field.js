@@ -1,4 +1,5 @@
 import {makePlant,pendingPlant} from "./industry.js";
+import {robotDock} from "./scatter.js?v=4";
 
 export function makeJobs(layout) {
   return Object.fromEntries(Object.entries(layout.byType).map(([type,points])=>[type,{
@@ -14,6 +15,55 @@ export function extendJobs(jobs,oldLayout,layout) {
     job.limit++;
     job.left++;
   }
+}
+
+export function makeStageJobs(layout, savedJobs, stockBits) {
+  // Stage IDs index one ground inventory shared by the material jobs.
+  const stock=new Uint8Array(layout.points.length);
+  if (stockBits===undefined) stock.fill(1);
+  else {
+    const binary=atob(stockBits);
+    if (binary.length!==Math.ceil(stock.length/8)) throw new Error("Invalid yard save");
+    for (let id=0;id<stock.length;id++) stock[id]=(binary.charCodeAt(id>>3)>>(id&7))&1;
+  }
+  return Object.fromEntries(Object.entries(layout.byType).map(([type,points])=>[type,{
+    limit:points.length,left:points.length,ready:0,done:0,phase:0,progress:0,revision:0,
+    carried:[],prep:{},...savedJobs?.[type],stock,
+  }]));
+}
+
+export function serializeStage(state) {
+  const stock=state.jobs.paper.stock;
+  const bits=new Uint8Array(Math.ceil(stock.length/8));
+  for (let id=0;id<stock.length;id++) bits[id>>3]|=stock[id]<<(id&7);
+  const jobs=Object.fromEntries(Object.entries(state.jobs).map(([type,{stock,...job}])=>[type,job]));
+  return JSON.stringify({...state,jobs,stockBits:btoa(String.fromCharCode(...bits))});
+}
+
+export function combineWorkspaces(saved,layout) {
+  const {section=0,areaDeposited={},...progress}=saved;
+  const jobs=makeStageJobs(layout);
+  const cell=layout.cells[section];
+  const stock=jobs.paper.stock;
+  // Cleared workspaces keep their original positions but start empty.
+  stock.fill(0,0,cell.offset);
+  for (const point of cell.points) stock[point.id]=Number(Boolean(saved.jobs[point.type].stock[point.id-cell.offset]));
+  for (const [type,job] of Object.entries(jobs)) {
+    const old=saved.jobs[type];
+    job.done=(areaDeposited[type] ?? 0)+old.done;
+    job.left=layout.byType[type].reduce((count,point)=>count+stock[point.id],0);
+    job.carried=old.carried.map(id=>id+cell.offset);
+    job.ready=job.carried.length;
+    job.prep=Object.fromEntries(Object.entries(old.prep).map(([id,prep])=>[Number(id)+cell.offset,prep]));
+    job.phase=old.phase;
+    job.progress=old.progress;
+  }
+  const oldLoad=saved.robotLoad;
+  const robotLoad=oldLoad && {...oldLoad,x:oldLoad.x+cell.x,z:oldLoad.z+cell.z,
+    bin:{x:oldLoad.bin.x+cell.x,z:oldLoad.bin.z+cell.z},
+    pieces:oldLoad.pieces.map(id=>id+cell.offset)};
+  const robotPark={x:robotDock.x+cell.x,z:robotDock.z+cell.z};
+  return {...progress,fieldVersion:4,jobs,robotLoad,robotPark};
 }
 
 export function migrateField(initial,saved,layout) {

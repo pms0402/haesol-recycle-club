@@ -138,4 +138,45 @@ export function yardLayout(zone,section) {
   return layout;
 }
 
+export const robotDock={x:3.40,z:3.61};
 export const shopSpot={id:"shop",kind:"shop",type:"shop",x:4.14,z:-2.65,y:0,standX:4.07,standZ:-1.48,reach:2.1};
+
+const tileWidth=13.6;
+const tileDepth=14.2;
+let lastMap;
+
+export function yardMap(zone) {
+  if (lastMap?.zone===zone) return lastMap;
+  const count=yardSections(zone);
+  const columns=Math.ceil(Math.sqrt(count));
+  const rows=Math.ceil(count/columns);
+  const points=[];
+  const byType=Object.fromEntries(materials.map(type=>[type,[]]));
+  const cells=Array.from({length:count},(_,id)=>{
+    const x=id%columns*tileWidth;
+    const z=-Math.floor(id/columns)*tileDepth;
+    const offset=points.length;
+    const tile=yardLayout(zone,id);
+    const placed=tile.points.map(point=>{
+      const placedPoint={...point,id:offset+point.id,cell:id,x:point.x+x,z:point.z+z,
+        standX:point.standX+x,standZ:point.standZ+z,
+        stack:point.stack===undefined ? undefined : point.stack+offset};
+      byType[point.type].push(placedPoint);
+      return placedPoint;
+    });
+    points.push(...placed);
+    return {id,x,z,offset,points:placed,minX:x-6.8,maxX:x+6.8,minZ:z-9.8,maxZ:z+4.4};
+  });
+  const entrance=yardLayout(zone,0).entrance.map(point=>points[point.id]);
+  lastMap={zone,points,byType,entrance,cells,minX:-6.8,maxX:(columns-1)*tileWidth+6.8,
+    minZ:-(rows-1)*tileDepth-9.8,maxZ:4.4};
+  return lastMap;
+}
+
+export function distanceToCell(cell,x,z) {
+  return Math.hypot(Math.max(cell.minX-x,0,x-cell.maxX),Math.max(cell.minZ-z,0,z-cell.maxZ));
+}
+
+export function nearbyPoints(layout,x,z,radius) {
+  return layout.cells.filter(cell=>distanceToCell(cell,x,z)<radius).flatMap(cell=>cell.points);
+}

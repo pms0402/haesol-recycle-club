@@ -31,7 +31,7 @@ function dirtDecal() {
   return dirtMaterial;
 }
 
-function shadowField(parent,points) {
+function shadowField(parent,points,offset) {
   if (!shadowGeometry) {
     shadowGeometry=new THREE.PlaneGeometry(1,1);
     shadowGeometry.rotateX(-Math.PI/2);
@@ -46,11 +46,11 @@ function shadowField(parent,points) {
   return (point,scale,lift)=>{
     const [w,,d]=wasteById[point.variant].size;
     const scaleAtFloor=point.y>.49 ? minScale : scale*(1-lift*.47);
-    blobDummy.position.set(point.x+.10*scale,.012+point.id*.000001,point.z-.15*scale);
+    blobDummy.position.set(point.x+.10*scale,.012+(point.id-offset)*.000001,point.z-.15*scale);
     blobDummy.rotation.y=point.angle;
     blobDummy.scale.set(scaleAtFloor*(w+.33),1,scaleAtFloor*(d+.27));
     blobDummy.updateMatrix();
-    shadows.setMatrixAt(point.id,blobDummy.matrix);
+    shadows.setMatrixAt(point.id-offset,blobDummy.matrix);
     shadows.instanceMatrix.needsUpdate=true;
   };
 }
@@ -152,9 +152,10 @@ function instances(parent,variant,points,drawShadow) {
 export function makePileField(scene,layout) {
   const parent=new THREE.Group();
   scene.add(parent);
-  const levels=layout.points.map(point=>point.y);
+  const {offset,points}=layout;
+  const levels=points.map(point=>point.y);
   let stamp;
-  const drawShadow=shadowField(parent,layout.points);
+  const drawShadow=shadowField(parent,points,offset);
   const pointsByVariant=new Map();
   for (const point of layout.points) {
     if (!pointsByVariant.has(point.variant)) pointsByVariant.set(point.variant,[]);
@@ -166,11 +167,12 @@ export function makePileField(scene,layout) {
   const indexById=new Map();
   sets.forEach(set=>set.points.forEach((point,index)=>indexById.set(point.id,{set,index})));
   return {
+    group:parent,
     dispose() {
       parent.traverse(part=>{if (part.isInstancedMesh) part.dispose();});
       parent.removeFromParent();
     },
-    elevation:point=>levels[point.id] ?? point.y,
+    elevation:point=>levels[point.id-offset] ?? point.y,
     hitDistance(id,ray) {
       const located=indexById.get(id);
       return located ? located.set.items.hit(located.index,ray) : Infinity;
@@ -184,8 +186,8 @@ export function makePileField(scene,layout) {
           if (point.stack===undefined) continue;
           const job=jobs[point.type];
           const base=heightByStack.get(point.stack) ?? .008;
-          if (levels[point.id]!==base) moved.add(point.id);
-          levels[point.id]=base;
+          if (levels[point.id-offset]!==base) moved.add(point.id);
+          levels[point.id-offset]=base;
           if (!job.stock[point.id]) continue;
           const pressed=job.prep[point.id]?.prepared && compressible(point);
           heightByStack.set(point.stack,base+wasteDimensions(point,pressed)[1]*.86);
@@ -199,7 +201,7 @@ export function makePileField(scene,layout) {
         if (!changed && !moved.size && set.motion===active) continue;
         set.points.forEach((point,index)=>{
           if (!changed && !moved.has(point.id) && point.id!==set.motion?.sampleId && point.id!==active?.sampleId) return;
-          const placed=point.y===levels[point.id] ? point : {...point,y:levels[point.id]};
+          const placed=point.y===levels[point.id-offset] ? point : {...point,y:levels[point.id-offset]};
           set.items.pose(index,placed,job.stock[point.id] ? 1 : 0,job.prep[point.id],point.id===active?.sampleId ? active : undefined);
         });
         set.revision=job.revision;

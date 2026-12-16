@@ -1,12 +1,12 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js";
-import {yardLayout,yardSections,yardTotals} from "./scatter.js";
+import {createStage} from "./stage3d.js?v=4";
+import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js";
-import {extendJobs,makeJobs,migrateField} from "./field.js";
+import {binSpots} from "./models3d.js?v=4";
+import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 const types = Object.keys(materials);
@@ -61,29 +61,36 @@ function stepsFor(point) {
 
 function zone(day) { return Math.min(day - 1, locations.length - 1); }
 
-const saveKey="recycle-club-v1";
+const saveKey="recycle-club-v4";
+const legacySaveKey="recycle-club-v1";
 function load() {
-  const initial={day:1,section:0,areaDeposited:{},money:0,sound:false,levels:{},jobs:makeJobs(yardLayout(0,0)),
-    gear:0,totalSorted:0,washCount:0,charges:{},cooldowns:{},fieldVersion:3,
-    plant:makePlant(),awaitingBonus:false,automationEnabled:true,robotLoad:null};
+  const initial={day:1,money:0,sound:false,levels:{},gear:0,totalSorted:0,washCount:0,
+    charges:{},cooldowns:{},fieldVersion:4,plant:makePlant(),awaitingBonus:false,
+    automationEnabled:true,robotLoad:null,robotPark:null};
   try {
-    const data=JSON.parse(localStorage.getItem(saveKey));
-    if (!data?.jobs) return initial;
-    if (data.section!==undefined) return {...initial,...data};
-    const area=zone(data.day);
-    const oldLayout=yardLayout(area);
-    const saved=data.fieldVersion===initial.fieldVersion ? {...initial,...data} : migrateField(initial,data,oldLayout);
-    saved.legacyCompletionDue=Boolean(saved.awaitingBonus);
-    saved.awaitingBonus=false;
-    if (saved.zoneRewards) saved.zoneRewards.checkpoint=0;
-    extendJobs(saved.jobs,oldLayout,yardLayout(area,0));
-    return saved;
-  } catch {
-    return initial;
-  }
+    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(legacySaveKey));
+    if (data?.jobs) {
+      const area=zone(data.day);
+      const layout=yardMap(area);
+      if (data.fieldVersion===4) {
+        const {stockBits,...saved}=data;
+        return {...initial,...saved,jobs:makeStageJobs(layout,saved.jobs,stockBits)};
+      }
+      if (data.section!==undefined) return combineWorkspaces({...initial,...data},layout);
+      const oldLayout=yardLayout(area);
+      const legacy={...initial,fieldVersion:3,jobs:makeJobs(yardLayout(area,0))};
+      const saved=data.fieldVersion===3 ? {...legacy,...data} : migrateField(legacy,data,oldLayout);
+      saved.legacyCompletionDue=Boolean(saved.awaitingBonus);
+      saved.awaitingBonus=false;
+      if (saved.zoneRewards) saved.zoneRewards.checkpoint=0;
+      extendJobs(saved.jobs,oldLayout,yardLayout(area,0));
+      return combineWorkspaces(saved,layout);
+    }
+  } catch { /* An unreadable save starts a fresh stage. */ }
+  return {...initial,jobs:makeStageJobs(yardMap(0))};
 }
 function save() {
-  try { localStorage.setItem(saveKey, JSON.stringify(state)); } catch { /* Storage may be disabled. */ }
+  try { localStorage.setItem(saveKey,serializeStage(state)); } catch { /* Storage may be disabled. */ }
 }
 const state = load();
 const retiredBootPrices=[32,105,290,620];
@@ -101,10 +108,9 @@ const volumeLimit=()=>machine().volume*equipmentValue(state,"cart");
 const primaryLoad=()=>ready(selected) ? selected : occupiedSlots(state)[0];
 const processor=()=>plantSettings(state,machine().capacity);
 const gatherRadius=()=>1+Math.log2(machine().capacity)*.19+equipmentValue(state,"range");
-const currentYard=()=>yardLayout(zone(state.day),state.section);
+const currentYard=()=>yardMap(zone(state.day));
 const currentPlace=()=>locations[zone(state.day)];
-const lastSection=()=>state.section===yardSections(zone(state.day))-1;
-const areaDone=type=>(state.areaDeposited[type] ?? 0)+state.jobs[type].done;
+const areaDone=type=>state.jobs[type].done;
 const preparation=(point)=>state.jobs[point.type].prep[point.id] ?? {};
 const pointDirty=(point)=>point.dirty && !preparation(point).washed;
 const needsPrep=(point)=>!point.loose && !preparation(point).prepared && wasteModes[wasteById[point.variant].prep].length>0;
@@ -119,7 +125,7 @@ function cleanupCounts() {
   const layout=currentYard();
   const remaining=point=>Boolean(state.jobs[point.type].stock[point.id]);
   const entrance=layout.entrance.filter(point=>!remaining(point)).length;
-  const visible=layout.points.filter(point=>!remaining(point)).length;
+  const visible=layout.points.length-types.reduce((count,type)=>count+state.jobs[type].left,0);
   return {entrance,entranceTotal:layout.entrance.length,visible,total:layout.points.length};
 }
 let selected = types.find((type) => state.jobs[type].left || state.jobs[type].ready) ?? "paper";
@@ -134,13 +140,11 @@ let fullscreenTried=false;
 let controlsTimer;
 let payment;
 let robotPlan;
-let robotReturn;
 let robotDue=0;
 let courierDue=0;
 let manualDrop;
 let manualPickup;
 let scanning=false;
-const robotDock={x:3.40,z:3.61};
 const strokes = {up:[0,-1,"↑"],down:[0,1,"↓"],left:[-1,0,"←"],right:[1,0,"→"],scrub:[1,0,"↔"]};
 
 function announce(message, showOnDesktop=false) {
@@ -207,7 +211,7 @@ function draw() {
       load:loadout(state),activeLoad:primaryLoad(),slots:equipmentValue(state,"dividers"),
       cargo:Object.fromEntries(types.map(type=>[type,state.jobs[type].carried])),
       reachBonus:equipmentValue(state,"reach"),gatherRadius:gatherRadius(),rangeBonus:equipmentValue(state,"range"),
-      robot:state.robotLoad ?? robotPlan ?? robotReturn,robotDock,robotInstalled:equipmentLevel(state,"robot")>0,
+      robot:state.robotLoad ?? robotPlan,robotDock:state.robotPark ?? robotDock,robotInstalled:equipmentLevel(state,"robot")>0,
       robotEnabled:state.automationEnabled,manualDrop,manualPickup,scanning});
     return;
   }
@@ -241,7 +245,7 @@ function takeFromGround(type,pieces,cart=true) {
   if (!pieces.length) return;
   const job=state.jobs[type];
   for (const point of pieces) {
-    delete job.stock[point.id];
+    job.stock[point.id]=0;
     delete job.prep[point.id];
   }
   job.left-=pieces.length;
@@ -260,9 +264,9 @@ function collectDebris(type,id) {
   const before=cleanupCounts();
   const batch=handBatch();
   const radius=gatherRadius();
-  const candidates=equipmentValue(state,"dividers")>1 ? layout.points : layout.byType[type];
-  const nearby=batch>1 ? candidates.filter(candidate=>
-    candidate.id!==id && state.jobs[candidate.type].stock[candidate.id] && !pointDirty(candidate) &&
+  const divided=equipmentValue(state,"dividers")>1;
+  const nearby=batch>1 ? nearbyPoints(layout,point.x,point.z,radius).filter(candidate=>
+    (divided || candidate.type===type) && candidate.id!==id && state.jobs[candidate.type].stock[candidate.id] && !pointDirty(candidate) &&
     Math.hypot(candidate.x-point.x,candidate.z-point.z)<radius)
     .sort((a,b)=>Math.hypot(a.x-point.x,a.z-point.z)-Math.hypot(b.x-point.x,b.z-point.z)) : [];
   const picked=selectCartPieces(state,layout,[point,...nearby],batch,machine());
@@ -373,7 +377,7 @@ function creditPlant(now) {
   });
   const milestone=recycling ? awardCheckpoints() : 0;
   let bonus=0;
-  if ((state.awaitingBonus && lastSection() && allDone()) || (state.legacyCompletionDue && !plantBusy())) {
+  if ((state.awaitingBonus && allDone()) || (state.legacyCompletionDue && !plantBusy())) {
     state.awaitingBonus=false;
     state.legacyCompletionDue=false;
     bonus=currentPlace().bonus;
@@ -399,7 +403,7 @@ function deposit(type,quantity,now) {
   state.jobs[type].done+=quantity;
   state.totalSorted+=quantity;
   queueMaterial(state.plant,type,quantity,saleRate(type));
-  if (lastSection() && allDelivered()) state.awaitingBonus=true;
+  if (allDelivered()) state.awaitingBonus=true;
   advancePlant(state.plant,now,processor());
 }
 
@@ -429,12 +433,7 @@ function runRobot(now) {
     if (now<load.arrivesAt) return false;
     state.robotLoad=null;
     deposit(load.type,load.quantity,now);
-    if (now-load.arrivesAt<1000) robotReturn={...load,returnStart:now,returnsAt:now+travelTime(load.bin,robotDock)};
-    return true;
-  }
-  if (robotReturn) {
-    if (now<robotReturn.returnsAt) return false;
-    robotReturn=undefined;
+    state.robotPark=load.bin;
     return true;
   }
   const level=equipmentLevel(state,"robot");
@@ -462,26 +461,35 @@ function runRobot(now) {
   const layout=currentYard();
   let point;
   let earliest=Infinity;
-  for (const candidate of layout.points) {
-    if (!canRobotCollect(candidate)) continue;
-    const time=travelTime(candidate,robotDock)+robotWorkTime(candidate,level);
-    if (time>=earliest) continue;
-    earliest=time;
-    point=candidate;
+  const dock=state.robotPark ?? robotDock;
+  const nearbyCells=layout.cells.map(cell=>({cell,distance:distanceToCell(cell,dock.x,dock.z)}))
+    .sort((a,b)=>a.distance-b.distance);
+  for (const {cell,distance} of nearbyCells) {
+    if (distance*215>=earliest) break;
+    for (const candidate of cell.points) {
+      if (!canRobotCollect(candidate)) continue;
+      const time=travelTime(candidate,dock)+robotWorkTime(candidate,level);
+      if (time>=earliest) continue;
+      earliest=time;
+      point=candidate;
+    }
   }
   if (!point) {
     robotDue=now+650;
     return false;
   }
-  const nearby=layout.byType[point.type].filter(candidate=>candidate.id!==point.id && canRobotCollect(candidate) &&
-    Math.hypot(candidate.x-point.x,candidate.z-point.z)<.85+level*.28)
+  const radius=.85+level*.28;
+  const nearby=nearbyPoints(layout,point.x,point.z,radius).filter(candidate=>
+    candidate.type===point.type && candidate.id!==point.id && canRobotCollect(candidate) &&
+    Math.hypot(candidate.x-point.x,candidate.z-point.z)<radius)
     .sort((a,b)=>robotWorkTime(a,level)-robotWorkTime(b,level));
   const pieces=selectPieces([point,...nearby],robotCapacity(state,machine().capacity),robotTripVolume(level),true);
   const workTime=Math.max(...pieces.map(piece=>robotWorkTime(piece,level)));
-  const reachesAt=now+travelTime(point,robotDock);
-  const [binX,z]=binSpots[point.type];
+  const reachesAt=now+travelTime(point,dock);
+  const cell=layout.cells[point.cell];
+  const [binX,binZ]=binSpots[point.type];
   robotPlan={type:point.type,x:point.x,z:point.z,pieces:pieces.map(piece=>piece.id),
-    bin:{x:binX-.87,z},launch:now,reachesAt,pickAt:reachesAt+workTime};
+    bin:{x:cell.x+binX-.87,z:cell.z+binZ},launch:now,reachesAt,pickAt:reachesAt+workTime};
   return true;
 }
 
@@ -526,7 +534,10 @@ function sort(type) {
     return;
   }
   const quantity=job.ready;
-  if (stage) manualDrop={type,pieces:job.carried};
+  if (stage) {
+    const {x,z}=stage.getNearby();
+    manualDrop={type,pieces:job.carried,x,z};
+  }
   job.carried=[];
   job.ready=0;
   deposit(type,quantity,Date.now());
@@ -625,35 +636,23 @@ function enterFullscreen(toggle=false) {
   } catch { /* The viewport layout also works without browser fullscreen. */ }
 }
 
-function nextSection() {
+function nextZone() {
   if (!allDone() || $("workshop").open) return;
   if ($("recap").open) $("recap").close();
-  const newArea=lastSection();
-  if (newArea) {
-    state.day++;
-    state.section=0;
-    state.areaDeposited={};
-    state.zoneRewards=newZoneRewards();
-  } else {
-    state.areaDeposited=Object.fromEntries(types.map(type=>[type,areaDone(type)]));
-    state.section++;
-  }
-  state.jobs=makeJobs(currentYard());
+  state.day++;
+  state.zoneRewards=newZoneRewards();
+  state.jobs=makeStageJobs(currentYard());
+  state.robotPark=null;
   scanning=false;
-  robotPlan=robotReturn=undefined;
+  robotPlan=undefined;
   resetAutomation(Date.now());
-  completion = undefined;
-  selected = "paper";
+  completion=undefined;
+  selected="paper";
   save();
   render();
   updateAim();
-  $("location").scrollIntoView({block: "nearest"});
-  announce(newArea ? number(state.day)+"구역에 도착했어요." : "작업장 "+number(state.section+1)+"에 도착했어요.");
-}
-
-function advanceOrRecap() {
-  if (lastSection()) openRecap();
-  else nextSection();
+  $("location").scrollIntoView({block:"nearest"});
+  announce(number(state.day)+"구역에 도착했어요.");
 }
 
 function renderExit(remaining,finished) {
@@ -665,21 +664,20 @@ function renderExit(remaining,finished) {
     const pending=Object.values(pendingPlant(state.plant)).reduce((count,quantity)=>count+quantity,0);
     status=pending ? "정산 대기 "+number(pending)+"개" : "정산 대기 중";
   }
-  const label=lastSection() ? "구역 정산표 →" : "다음 작업장 →";
   for (const id of ["hud-next","next-day"]) {
-    $(id).textContent=label;
+    $(id).textContent="구역 정산표 →";
     $(id).disabled=!finished;
   }
   $("hud-exit-status").textContent=status;
   $("hud-exit-status").parentElement.dataset.show=remaining===0;
   if (finished && matchMedia("(pointer:fine)").matches) {
-    $("hud-next").textContent=lastSection() ? "Enter · 구역 정산표" : "Enter · 다음 작업장";
+    $("hud-next").textContent="Enter · 구역 정산표";
   }
   $("day-message").textContent=status;
 }
 
 function openRecap() {
-  if (!lastSection() || !allDone() || $("recap").open || $("workshop").open) return;
+  if (!allDone() || $("recap").open || $("workshop").open) return;
   const row=(label,value,color)=>{
     const group=document.createElement("div");
     const term=document.createElement("dt");
@@ -701,7 +699,7 @@ function openRecap() {
   total.className="recap-total";
   rewards.push(total);
   $("recap-points").replaceChildren(...rewards);
-  stage?.pause(true,false);
+  stage?.pause(true);
   $("recap").showModal();
 }
 
@@ -858,7 +856,7 @@ function endGrip(cancel=false) {
 
 function action() {
   if (allDone()) {
-    advanceOrRecap();
+    openRecap();
   } else if (stage) {
     const nearby=stage.getNearby();
     const aim=stage.getFocus();
@@ -1071,7 +1069,7 @@ function renderIndustry(now) {
   const courier=equipmentLevel(state,"courier")>0;
   const installed=robot || courier;
   const robotStatus=state.robotLoad ? "로봇 운반 중" : robotPlan ? (now<robotPlan.reachesAt ? "로봇 수거 중" : "로봇 손질·적재 중") :
-    robotReturn ? "로봇 복귀 중" : types.some(type=>state.jobs[type].left) ? "로봇 수거 대기" : "로봇 바닥 수거 완료";
+    types.some(type=>state.jobs[type].left) ? "로봇 수거 대기" : "로봇 바닥 수거 완료";
   const courierStatus=courierDue && primaryLoad() ? "자동 배출 "+Math.max(0,Math.ceil((courierDue-now)/1000))+"초" : "자동 배출 대기";
   const status=state.automationEnabled ? [robot && robotStatus,courier && courierStatus].filter(Boolean).join(" · ") :
     state.robotLoad ? "로봇 마지막 짐 운반 중" : "자동화 일시 정지";
@@ -1101,7 +1099,7 @@ $("recap").addEventListener("keydown",event=>{
   if (event.key==="1") $("recap").close("stay");
   if (event.key==="2") $("recap-next").click();
 });
-$("recap-next").addEventListener("click",nextSection);
+$("recap-next").addEventListener("click",nextZone);
 $("recap").addEventListener("close",()=>stage?.pause(false));
 setInterval(renderSkills,700);
 window.addEventListener("keydown",event=>{
@@ -1116,7 +1114,7 @@ window.addEventListener("keydown",event=>{
   if (event.code==="KeyG" && stage) enterFullscreen(true);
   if (event.code==="Enter" && stage && allDone() && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
-    advanceOrRecap();
+    openRecap();
     return;
   }
   if (event.code==="KeyF" && stage) {
@@ -1132,7 +1130,7 @@ function render() {
   $("area").textContent = place.area;
   $("location").textContent = place.name;
   $("subtitle").textContent = place.subtitle;
-  $("day").textContent="작업장 "+number(state.section+1)+" / "+number(yardSections(zone(state.day)));
+  $("day").textContent=number(state.day)+"구역";
   $("balance").textContent=number(state.money);
   $("workshop-money").textContent=number(state.money)+" P";
   $("machine-name").textContent=machine().name;
@@ -1189,7 +1187,7 @@ function render() {
   const clean=cleanupCounts();
   renderScanner(clean);
   $("hud-area").dataset.clean=clean.visible===clean.total;
-  $("hud-cleanup").textContent=clean.visible===clean.total ? "작업장 바닥 정리 완료" :
+  $("hud-cleanup").textContent=clean.visible===clean.total ? "구역 바닥 정리 완료" :
     "바닥 정리 "+number(clean.visible)+" / "+number(clean.total)+"개";
   const percent=clean.total ? clean.visible/clean.total*100 : 100;
   $("field-percent").textContent=Math.floor(percent)+"%";
@@ -1222,9 +1220,9 @@ function renderAction(finished=allDone()) {
   let hint=step.hint+(job.progress ? " " + Math.round(job.progress/step.length*100) + "%" : "");
   let button=step.action;
   if (finished) {
-    title=lastSection() ? "구역 정리 완료!" : "작업장 처리 완료";
-    hint=lastSection() ? "정산표에서 재질별 배출량을 확인할 수 있어요." : "다음 작업장으로 이동할 수 있어요.";
-    button=lastSection() ? "정산표 열기" : "다음 작업장";
+    title="구역 정리 완료!";
+    hint="정산표에서 재질별 배출량을 확인할 수 있어요.";
+    button="정산표 열기";
   } else if (allDelivered()) {
     title="재활용 처리 중";
     hint="마지막 묶음이 정산되면 이동할 수 있어요.";
@@ -1275,7 +1273,7 @@ function renderAction(finished=allDone()) {
 }
 
 $("process").addEventListener("click", () => action());
-$("next-day").addEventListener("click",advanceOrRecap);
+$("next-day").addEventListener("click",openRecap);
 $("sound").addEventListener("click", () => {
   state.sound = !state.sound;
   save();
@@ -1356,7 +1354,7 @@ function startStage() {
     $("shop-close").addEventListener("click",closeWorkshop);
     $("shop-return").addEventListener("click",closeWorkshop);
     $("workshop").addEventListener("close",()=>stage.pause(false));
-    $("hud-next").addEventListener("click",advanceOrRecap);
+    $("hud-next").addEventListener("click",openRecap);
     $("hud-review").addEventListener("click",()=>stage.review());
     $("view-mouse").addEventListener("click",() => stage.lockPointer());
     $("pointer-resume").addEventListener("click",()=>stage.lockPointer());

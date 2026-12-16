@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js";
-import {makePileField} from "./piles3d.js";
-import {shopSpot} from "./scatter.js";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=4";
+import {makePileField} from "./piles3d.js?v=4";
+import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets} from "./visuals3d.js";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js";
@@ -17,10 +17,12 @@ const keyDirections={
   KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0],
 };
 const sprintControls=new Set(["ShiftLeft","ShiftRight","SprintTouch"]);
-const fixtures=[
-  ...Object.entries(binSpots).map(([type,[x,z]])=>({id:"bin-"+type,kind:"bin",type,x,z,standX:3.51,standZ:z,reach:1.83})),
-  shopSpot,
-];
+function yardFixtures(layout) {
+  return [...layout.cells.flatMap(cell=>Object.entries(binSpots).map(([type,[x,z]])=>({
+    id:"bin-"+type+(cell.id ? "-"+cell.id : ""),kind:"bin",type,cell:cell.id,
+    x:x+cell.x,z:z+cell.z,standX:3.51+cell.x,standZ:z+cell.z,reach:1.83,
+  }))),shopSpot];
+}
 
 export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMode,onUse,onRange,onScan}) {
   const context=canvas.getContext("webgl2",{antialias:true,alpha:false});
@@ -38,7 +40,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   const scene=new THREE.Scene();
   scene.background=new THREE.Color("#becbd3");
-  scene.fog=new THREE.Fog("#becbd3",11,37);
+  const fieldDistance=software ? 13 : 19;
+  scene.fog=new THREE.Fog("#becbd3",9,fieldDistance+6);
   scene.add(new THREE.HemisphereLight("#edf2f6","#a6a39d",1.06));
   const reflection=reflectionMap(renderer);
   scene.environment=reflection.texture;
@@ -55,7 +58,6 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   sun.shadow.radius=3;
   scene.add(sun,sun.target);
 
-  makeBins(scene);
   const collector=makeCollector(scene);
   let collectorCargo;
   const props=Object.fromEntries(Object.keys(binSpots).map(type=>[type,{}]));
@@ -134,9 +136,14 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let focus;
   let state;
   let room;
-  let field;
   let layout;
-  let targets=[];
+  let fixtures=[];
+  let cells=[];
+  let visibleCells=[];
+  const fields=new Map();
+  const frustum=new THREE.Frustum();
+  const projection=new THREE.Matrix4();
+  let sunCell;
   let path=[];
   let destination;
   let request=0;
@@ -146,7 +153,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let lastHeight=0;
   let drag;
   let blocked=false;
-  let workshopUnlockPending=false;
+  let unlockPending=false;
   let requesting=false;
   const mouseAvailable=()=>matchMedia("(any-pointer: fine)").matches;
   let actionAt=-1000;
@@ -157,17 +164,66 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let scanTarget;
   let scanLabel;
 
+  function elevation(point) {
+    return fields.get(point.cell)?.elevation(point) ?? point.y;
+  }
+
+  function updateFields() {
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    visibleCells=[];
+    for (const cell of cells) {
+      const distance=distanceToCell(cell,position.x,position.z);
+      const visible=distance<=fieldDistance && frustum.intersectsBox(cell.bounds);
+      const nearby=distance<5.9;
+      let field=fields.get(cell.id);
+      if (visible || nearby) {
+        if (!field) {
+          field=makePileField(room,cell);
+          fields.set(cell.id,field);
+          renderer.shadowMap.needsUpdate=true;
+        }
+        field.update(state.jobs,state.day,gesture);
+        if (!cell.bins) {
+          cell.bins=new THREE.Group();
+          cell.bins.position.set(cell.x,0,cell.z);
+          room.add(cell.bins);
+          makeBins(cell.bins);
+        }
+        if (nearby) visibleCells.push(cell);
+      } else if (field && distance>fieldDistance+7) {
+        field.dispose();
+        fields.delete(cell.id);
+        field=undefined;
+      }
+      if (field) field.group.visible=visible;
+      if (cell.bins) cell.bins.visible=visible;
+    }
+    const currentCell=cells.find(cell=>distanceToCell(cell,position.x,position.z)===0) ?? cells[0];
+    if (sunCell!==currentCell) {
+      sunCell=currentCell;
+      sun.position.set(currentCell.x-4.65,9.3,currentCell.z+5.8);
+      sun.target.position.set(currentCell.x+.58,.30,currentCell.z-1.70);
+      renderer.shadowMap.needsUpdate=true;
+    }
+  }
+
   function drawScanner() {
     const active=state.scanning && !paused;
     let nearest;
     let best=Infinity;
     if (active) {
-      for (const point of layout.points) {
-        if (!state.jobs[point.type].stock[point.id]) continue;
-        const distance=Math.hypot(point.x-position.x,point.z-position.z);
-        if (distance>=best) continue;
-        nearest=point;
-        best=distance;
+      const closest=cells.map(cell=>({cell,distance:distanceToCell(cell,position.x,position.z)}))
+        .sort((a,b)=>a.distance-b.distance);
+      for (const {cell,distance} of closest) {
+        if (distance>=best) break;
+        for (const point of cell.points) {
+          if (!state.jobs[point.type].stock[point.id]) continue;
+          const distance=Math.hypot(point.x-position.x,point.z-position.z);
+          if (distance>=best) continue;
+          nearest=point;
+          best=distance;
+        }
       }
       if (scanTarget && state.jobs[scanTarget.type].stock[scanTarget.id]) {
         const distance=Math.hypot(scanTarget.x-position.x,scanTarget.z-position.z);
@@ -178,13 +234,13 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       }
     }
     scanTarget=nearest;
-    scanMarker.visible=Boolean(nearest);
+    scanMarker.visible=Boolean(nearest && best<fieldDistance);
     if (!nearest) {
       if (scanLabel) onScan(undefined);
       scanLabel=undefined;
       return;
     }
-    const height=field.elevation(nearest)+.035;
+    const height=elevation(nearest)+.035;
     scanMarker.position.set(nearest.x,height,nearest.z);
     const relative=Math.atan2(nearest.x-position.x,position.z-nearest.z)-yaw;
     const angle=Math.atan2(Math.sin(relative),Math.cos(relative));
@@ -223,11 +279,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       indicator.rotation.y=point.angle;
       indicator.scale.set(Math.max(.09,w*.61),1,Math.max(.09,d*.63));
     }
-    for (const [type,prop] of Object.entries(props)) {
+    for (const prop of Object.values(props)) {
       if (!prop.drop.visible) continue;
       const t=Math.min(1,(now-prop.dropStart)/560);
-      const [binX,binZ]=binSpots[type];
-      prop.drop.position.set(mix(3.63,binX,t),.75+Math.sin(Math.PI*t)*.51-t*t*.20,mix(binZ+.23,binZ,t));
+      const {x:binX,z:binZ}=prop.bin;
+      prop.drop.position.set(mix(binX-.69,binX,t),.75+Math.sin(Math.PI*t)*.51-t*t*.20,mix(binZ+.23,binZ,t));
       prop.drop.rotation.set(t*3.1,t*3.8,t*2.25);
       prop.drop.scale.setScalar(1-t*.24);
       prop.drop.visible=t<1;
@@ -239,7 +295,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       const target=layout.points[gesture.sampleId];
       const h=dimensionsOf(target)[1];
       const t=(now*.0036+i*.137)%1;
-      dot.position.set(target.x+Math.sin(i*6.21)*.48*t,field.elevation(target)+h*.67+.45*t-.58*t*t,target.z+.19+Math.cos(i*5.1)*.10*t);
+      dot.position.set(target.x+Math.sin(i*6.21)*.48*t,elevation(target)+h*.67+.45*t-.58*t*t,target.z+.19+Math.cos(i*5.1)*.10*t);
       dot.scale.setScalar(1.3-t*.8);
     }
   }
@@ -249,7 +305,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     collector.root.visible=state.robotInstalled;
     if (!state.robotInstalled) return false;
     collector.signal.material.color.set(state.robotEnabled ? "#9ae5bf" : "#f4a858");
-    const cargo=robot?.quantity && !robot.returnsAt ? robot.pieces : undefined;
+    const cargo=robot?.quantity ? robot.pieces : undefined;
     collector.cargo.visible=Boolean(cargo);
     if (cargo && cargo!==collectorCargo) {
       displayCargo(collector.cargo,cargo,.39,.31,3);
@@ -260,12 +316,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       collector.root.rotation.y=-Math.PI/2;
       return false;
     }
-    const returning=Boolean(robot.returnsAt);
     const carrying=Boolean(cargo);
-    const from=returning ? robot.bin : carrying ? robot : dock;
-    const to=returning ? dock : carrying ? robot.bin : robot;
-    const start=returning ? robot.returnStart : carrying ? robot.pickAt : robot.launch;
-    const end=returning ? robot.returnsAt : carrying ? robot.arrivesAt : robot.reachesAt ?? robot.pickAt;
+    const from=carrying ? robot : dock;
+    const to=carrying ? robot.bin : robot;
+    const start=carrying ? robot.pickAt : robot.launch;
+    const end=carrying ? robot.arrivesAt : robot.reachesAt ?? robot.pickAt;
     const progress=clamp((now-start)/(end-start),0,1);
     collector.root.position.set(mix(from.x,to.x,progress),0,mix(from.z,to.z,progress));
     collector.root.rotation.y=Math.atan2(to.x-from.x,to.z-from.z);
@@ -273,9 +328,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   }
 
   function canWalk(x,z) {
-    const bins=x>3.78 && x<4.87 && z>.09 && z<3.31;
+    const {minX,maxX,minZ,maxZ}=layout;
+    if (x<minX+.55 || x>maxX-.55 || z<minZ+.55 || z>maxZ-.46) return false;
     const shop=x>3.22 && x<5.05 && z>-3.30 && z<-2.02;
-    return x>=-5.53 && x<=5.48 && z>=-8.75 && z<=3.89 && !bins && !shop;
+    return !shop && !layout.cells.some(cell=>
+      x>cell.x+3.78 && x<cell.x+4.87 && z>cell.z+.09 && z<cell.z+3.31);
   }
 
   function dimensionsOf(point) {
@@ -286,7 +343,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   function aimAt(point) {
     const dx=point.x-position.x;
     const dz=point.z-position.z;
-    const targetY=point.kind==="shop" ? 1.24 : point.kind==="bin" ? .53 : field.elevation(point)+dimensionsOf(point)[1]*.51;
+    const targetY=point.kind==="shop" ? 1.24 : point.kind==="bin" ? .53 : elevation(point)+dimensionsOf(point)[1]*.51;
     yaw=Math.atan2(dx,-dz);
     pitch=Math.atan2(targetY-eyeHeight,Math.hypot(dx,dz));
   }
@@ -339,7 +396,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     let assistance;
     let closestAssist=Infinity;
     ray.set(camera.position,direction);
+    const targets=[...visibleCells.flatMap(cell=>cell.points),...fixtures];
     for (const point of targets) {
+      if (Math.abs(point.x-position.x)>6 || Math.abs(point.z-position.z)>6) continue;
       const job=state.jobs[point.type];
       const work=point.kind==="work";
       if (work && !job.stock[point.id]) continue;
@@ -348,22 +407,22 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       const cos=Math.abs(Math.cos(point.angle ?? 0));
       const w=work ? Math.max(.11,(width*cos+depth*sin)*.5) : point.kind==="shop" ? .86 : .44;
       const d=work ? Math.max(.11,(depth*cos+width*sin)*.5) : point.kind==="shop" ? .58 : .42;
-      const elevation=work ? field.elevation(point) : 0;
-      const base=work ? elevation-.055 : 0;
-      const top=work ? elevation+Math.max(.16,height) :
+      const heightFromFloor=work ? elevation(point) : 0;
+      const base=work ? heightFromFloor-.055 : 0;
+      const top=work ? heightFromFloor+Math.max(.16,height) :
         point.kind==="shop" ? 2.13 : .81;
       bounds.min.set(point.x-w,base,point.z-d);
       bounds.max.set(point.x+w,top,point.z+d);
       if (!ray.intersectBox(bounds,hit)) continue;
       const boundDistance=hit.distanceTo(ray.origin);
-      const distance=work ? field.hitDistance(point.id,ray) : boundDistance;
+      const distance=work ? fields.get(point.cell).hitDistance(point.id,ray) : boundDistance;
       const reach=point.reach+(work ? state.reachBonus : 0);
       if (distance<nearest && distance<=5.5) {
         nearest=distance;
-        next={...point,y:elevation,reachable:distance<=reach};
+        next={...point,y:heightFromFloor,reachable:distance<=reach};
       } else if (work && point.loose && boundDistance<closestAssist && boundDistance<=reach) {
         closestAssist=boundDistance;
-        assistance={...point,y:elevation,reachable:true};
+        assistance={...point,y:heightFromFloor,reachable:true};
       }
     }
     next??=assistance;
@@ -476,7 +535,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
     camera.position.set(position.x,eyeHeight+headBob,position.z);
     camera.lookAt(camera.position.x+direction.x,camera.position.y+direction.y,camera.position.z+direction.z);
-    field.update(state.jobs,state.day,gesture);
+    updateFields();
     findFocus();
     drawProps(now);
     drawScanner();
@@ -503,16 +562,20 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (next.scanning && !state?.scanning) scanLabel=undefined;
     if (changeRoom) {
       if (room) room.visible=false;
-      if (!rooms.has(next.zone)) rooms.set(next.zone,makeRoom(scene,next.zone));
+      if (!rooms.has(next.zone)) rooms.set(next.zone,makeRoom(scene,next.zone,next.layout));
       room=rooms.get(next.zone);
       room.visible=true;
       renderer.shadowMap.needsUpdate=true;
     }
     if (changeYard) {
-      field?.dispose();
+      for (const field of fields.values()) field.dispose();
+      fields.clear();
+      for (const cell of cells) cell.bins?.removeFromParent();
       layout=next.layout;
-      field=makePileField(room,layout);
-      targets=[...layout.points,...fixtures];
+      fixtures=yardFixtures(layout);
+      cells=layout.cells.map(cell=>({...cell,bounds:new THREE.Box3(
+        new THREE.Vector3(cell.minX,-.02,cell.minZ),new THREE.Vector3(cell.maxX,4,cell.maxZ))}));
+      sunCell=undefined;
       position.set(spawn.x,0,spawn.z);
       yaw=spawn.yaw;
       pitch=spawn.pitch;
@@ -534,6 +597,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       const drop=next.manualDrop;
       if (!reducedMotion.matches && !changeYard && drop?.type===type && state.manualDrop!==drop) {
         displayCargo(prop.form,drop.pieces,.58,.38,4);
+        prop.bin=drop;
         prop.drop.visible=true;
         prop.dropStart=now;
       }
@@ -644,8 +708,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (!locked && input==="lock") releaseGrip(true);
     canvas.classList.toggle("look-locked",locked);
     onPointerMode(locked,blocked);
-    if (!locked && workshopUnlockPending) {
-      workshopUnlockPending=false;
+    if (!locked && unlockPending) {
+      unlockPending=false;
       if (!paused && navigator.userActivation?.isActive) lockPointer();
     }
   });
@@ -774,7 +838,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       if (value) {
         releaseGrip(true);
         if (unlock && document.pointerLockElement===canvas) {
-          workshopUnlockPending=true;
+          unlockPending=true;
           document.exitPointerLock();
         }
       } else if (mouseAvailable()) {
@@ -811,8 +875,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     goTo(kind,type,id) {
       if (kind==="shop") return;
       releaseGrip(true);
-      const options=targets.filter(item=>item.kind===kind && item.type===type &&
-        (kind!=="work" || state.jobs[type].stock[item.id]));
+      const options=kind==="work" ? layout.byType[type].filter(item=>state.jobs[type].stock[item.id]) :
+        fixtures.filter(item=>item.kind===kind && item.type===type);
       const point=options.find(item=>item.id===id) ??
         options.sort((a,b)=>Math.hypot(a.x-position.x,a.z-position.z)-Math.hypot(b.x-position.x,b.z-position.z))[0];
       if (!point) return;

@@ -7,7 +7,7 @@
   <title>분리수거 클럽</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="immersive.css">
-  <script type="module" src="game.js"></script>
+  <script type="module" src="game.js?v=4"></script>
 </head>
 <body>
   <header class="top">
@@ -55,7 +55,7 @@
                 <span id="hud-payment" hidden></span>
                 <span id="hud-automation" hidden></span>
                 <div class="hud-exit">
-                  <button id="hud-next" type="button" aria-describedby="hud-exit-status" disabled>다음 작업장 →</button>
+                  <button id="hud-next" type="button" aria-describedby="hud-exit-status" disabled>구역 정산표 →</button>
                   <span id="hud-exit-status"></span>
                 </div>
               </div>
@@ -141,7 +141,7 @@
           <div class="counts" id="counts"></div>
           <div class="day-end" id="day-end">
             <p id="day-message"></p>
-            <button type="button" id="next-day" aria-describedby="day-message" disabled>다음 작업장 →</button>
+            <button type="button" id="next-day" aria-describedby="day-message" disabled>구역 정산표 →</button>
           </div>
         </section>
         <section class="card shop" aria-labelledby="shop-title">

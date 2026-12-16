@@ -158,39 +158,45 @@ function floorDrain(room,x,z) {
   for(let i=-4;i<=4;i++) box(drain,i*.055,.025,0,.024,.007,.29,"#9da69a",false);
 }
 
-export function makeRoom(parent, zone) {
+export function makeRoom(parent, zone, layout) {
   const room=group(parent);
   const yard=yards[zone];
   const plaster=new THREE.MeshStandardMaterial({map:plasterTexture(yard.wall,yard.stripe),roughness:.92});
-  skyline(room,zone);
-  box(room,0,-.14,-2.69,13.7,.27,14.1,"#7f8172");
-  const floor=mesh(room,new THREE.PlaneGeometry(13.7,14.1),
-    new THREE.MeshStandardMaterial({map:pavingTexture(zone),roughness:.91}),0,.004,-2.69,false);
+  const {minX,maxX,minZ,maxZ}=layout;
+  const centerX=(minX+maxX)/2;
+  const centerZ=(minZ+maxZ)/2;
+  const width=maxX-minX;
+  const depth=maxZ-minZ;
+  skyline(group(room,centerX,0,minZ+9.8),zone);
+  box(room,centerX,-.14,centerZ,width,.27,depth,"#7f8172",false);
+  const paving=pavingTexture(zone).clone();
+  paving.wrapS=paving.wrapT=THREE.RepeatWrapping;
+  paving.repeat.set(width/13.6,depth/14.2);
+  paving.needsUpdate=true;
+  const floor=mesh(room,new THREE.PlaneGeometry(width,depth),
+    new THREE.MeshStandardMaterial({map:paving,roughness:.91}),centerX,.004,centerZ,false);
   floor.rotation.x=-Math.PI/2;
   floorDrain(room,4.92,3.51);
   floorDrain(room,-5.36,-1.1);
 
-  box(room,0,.88,-9.48,13.7,1.76,.24,plaster,false);
-  box(room,0,1.78,-9.42,13.7,.104,.33,yard.frame,false);
-  box(room,0,.17,4.24,13.5,.30,.18,yard.stripe,false);
-  for(const x of [-6.12,6.12]) {
-    box(room,x,1.58,-2.65,.23,3.16,13.7,plaster,false);
-    box(room,x,3.18,-2.65,.31,.12,13.72,yard.frame,false);
-    const inner=x>0?5.97:-5.97;
-    box(room,inner,.118,-2.54,.10,.22,13.72,yard.frame,false);
-    for(const z of [-8.1,-5.35,-2.6,.15,2.9]) {
-      box(room,inner,1.59,z,.168,3.07,.135,yard.frame,false);
-      box(room,inner,1.10,z,.195,.074,.20,yard.mount,false);
+  box(room,centerX,.88,minZ+.10,width,1.76,.24,plaster,false);
+  box(room,centerX,1.78,minZ+.16,width,.104,.33,yard.frame,false);
+  box(room,centerX,.17,maxZ-.16,width,.30,.18,yard.stripe,false);
+  for (const x of [minX+.16,maxX-.16]) {
+    box(room,x,1.58,centerZ,.23,3.16,depth,plaster,false);
+    box(room,x,3.18,centerZ,.31,.12,depth,yard.frame,false);
+    for (let z=maxZ-1.5;z>minZ;z-=2.75) {
+      box(room,x,1.59,z,.35,3.07,.135,yard.frame,false);
     }
   }
-  const railing=group(room,0,0,-9.40);
+  const railing=group(room,0,0,minZ+.20);
   for(const x of [-6.03,-4.05,-2.03,0,2.05,4.12,6.02]) {
     box(railing,x,2.66,.03,.093,1.74,.10,yard.frame);
     box(railing,x,3.54,.028,.133,.046,.138,yard.mount,false);
   }
   for(let i=-19;i<=19;i++) box(railing,i*.307,2.66,.028,.025,1.67,.031,"#647b70",false);
   for(const y of [1.89,2.08,3.44,3.55]) box(railing,0,y,.028,12.24,.061,.092,yard.frame);
-  const badge=group(room,-.07,2.67,-9.31);
+  const badge=group(room,-.07,2.67,minZ+.28);
   bevel(badge,0,0,0,2.31,.56,.14,yard.frame,.035);
   placard(badge,0,0,.077,2.18,.44,yard.tag,"#f0d399","#364b40");
   for(const x of [-.99,.99]) ball(badge,x,0,.087,.023,.023,.012,"#ad8b50");
@@ -209,12 +215,14 @@ export function makeRoom(parent, zone) {
   wing.rotation.y=Math.PI/2;
   bevel(wing,0,0,0,1.84,.44,.086,yard.frame,.019,false);
   placard(wing,0,0,.048,1.73,.34,"분리수거장","#e7dbb0","#3a574b");
+  box(wing,0,-.97,0,.10,1.95,.12,yard.frame,false);
   plant(room,-5.17,0,2.23,.83);
   plant(room,5.25,0,-.40,.84);
   const right=group(room,5.89,2.02,1.60);
   right.rotation.y=-Math.PI/2;
   bevel(right,0,0,0,1.44,.38,.085,yard.frame,.025,false);
   placard(right,0,0,.049,1.34,.29,"수거 구역","#ead7a2","#3c5348");
+  box(right,0,-1.01,0,.10,2.02,.12,yard.frame,false);
 
   const shop=group(room,4.14,0,-2.65);
   const cabinet="#36655d";

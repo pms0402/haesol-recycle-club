@@ -679,7 +679,7 @@ function openRecap() {
   total.className="recap-total";
   rewards.push(total);
   $("recap-points").replaceChildren(...rewards);
-  stage?.pause(true);
+  stage?.pause(true,false);
   $("recap").showModal();
 }
 
@@ -1049,6 +1049,11 @@ $("automation-switch").addEventListener("click",()=>{
 });
 $("machine-buy").addEventListener("click",buyMachine);
 $("scan-toggle").addEventListener("click",toggleScanner);
+$("recap").addEventListener("keydown",event=>{
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key==="1") $("recap").close("stay");
+  if (event.key==="2") $("recap-next").click();
+});
 $("recap-next").addEventListener("click",nextSection);
 $("recap").addEventListener("close",()=>stage?.pause(false));
 setInterval(renderSkills,700);
@@ -1245,11 +1250,11 @@ function startStage() {
         $("hud-shop").setAttribute("aria-label",near ? "정비소 열기" : "정비소 안내");
       },
       onPointerMode(locked,blocked) {
-        $("view-mouse").textContent=locked ? "마우스 해제" : "마우스 시점";
+        $("view-mouse").textContent=locked ? "시점 고정 중" : "마우스 시점";
         $("view-mouse").setAttribute("aria-pressed",locked);
-        $("view-mouse").disabled=blocked;
+        $("view-mouse").disabled=locked;
         $("view-hint").textContent=locked ? "WASD 이동 · Shift 달리기 · 마우스를 누른 채 작업 · Esc 해제" :
-          blocked ? "WASD 이동 · Shift 달리기 · 드래그 시점" : "WASD 이동 · Shift 달리기 · 화면 클릭으로 시점 고정";
+          blocked ? "WASD 이동 · Shift 달리기 · 드래그 시점 · 클릭으로 고정 재시도" : "WASD 이동 · Shift 달리기 · 화면 클릭으로 시점 고정";
       },
     });
   } catch (error) {
@@ -1281,7 +1286,7 @@ function startStage() {
     $("workshop").addEventListener("close",()=>stage.pause(false));
     $("hud-next").addEventListener("click",advanceOrRecap);
     $("hud-review").addEventListener("click",()=>stage.review());
-    $("view-mouse").addEventListener("click",() => stage.togglePointer());
+    $("view-mouse").addEventListener("click",() => stage.lockPointer());
     $("view-reset").addEventListener("click",() => stage.reset());
     $("view-reset").addEventListener("pointerup",event=>{
       if (event.pointerType==="touch") stage.reset();

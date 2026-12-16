@@ -146,6 +146,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let lastHeight=0;
   let drag;
   let blocked=false;
+  let requesting=false;
+  const mouseAvailable=()=>matchMedia("(any-pointer: fine)").matches;
   let actionAt=-1000;
   let input;
   let gesture;
@@ -608,38 +610,43 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     },true);
   }
 
-  function togglePointer() {
-    if (document.pointerLockElement===canvas) {
-      document.exitPointerLock();
+  function lockPointer() {
+    if (paused || requesting || document.pointerLockElement) return;
+    if (!canvas.requestPointerLock) {
+      pointerError();
       return;
     }
-    if (blocked || typeof canvas.requestPointerLock!=="function") {
-      blocked=true;
-      onPointerMode(false,true);
-      return;
-    }
+    requesting=true;
     try {
-      const pending=canvas.requestPointerLock();
-      if (pending?.catch) void pending.catch(pointerError);
+      canvas.requestPointerLock()?.catch(pointerError);
     } catch {
       pointerError();
     }
   }
 
   function pointerError() {
+    requesting=false;
+    // Browsers can require a fresh click after Escape or a denied request.
     blocked=true;
     onPointerMode(false,true);
   }
 
   document.addEventListener("pointerlockerror",pointerError);
   document.addEventListener("pointerlockchange",()=>{
+    requesting=false;
     const locked=document.pointerLockElement===canvas;
+    if (locked && paused) {
+      document.exitPointerLock();
+      return;
+    }
+    if (locked) blocked=false;
     if (!locked && input==="lock") releaseGrip(true);
     canvas.classList.toggle("look-locked",locked);
     onPointerMode(locked,blocked);
   });
+  if (mouseAvailable() && navigator.userActivation?.isActive) lockPointer();
   document.addEventListener("mousemove",event=>{
-    if (document.pointerLockElement!==canvas) return;
+    if (paused || document.pointerLockElement!==canvas) return;
     if (input) onDrag(event.movementX,event.movementY);
     else look(event.movementX,event.movementY);
   });
@@ -648,6 +655,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (paused || drag || event.button!==0) return;
     if (document.pointerLockElement===canvas) {
       if (!(focus?.kind==="shop" && onUse())) beginGrip("lock");
+      return;
+    }
+    if (event.pointerType==="mouse" && !blocked) {
+      lockPointer();
       return;
     }
     const rect=canvas.getBoundingClientRect();
@@ -676,7 +687,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       if (input==="canvas") releaseGrip();
     } else if (!drag.moved) {
       if (focus?.kind==="shop" && onUse()) return;
-      if (event.pointerType==="mouse" && !blocked) togglePointer();
+      if (event.pointerType==="mouse") lockPointer();
     }
   });
   canvas.addEventListener("lostpointercapture",event=>{
@@ -709,6 +720,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   window.addEventListener("keydown",event=>{
     if (paused || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!event.repeat && keyDirections[event.code] && mouseAvailable() && !blocked) lockPointer();
     if (sprintControls.has(event.code)) {
       if (!event.repeat) setDirection(event.code,true);
       return;
@@ -744,10 +756,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   return {
     update,
-    togglePointer,
+    lockPointer,
     setDirection,
     bindGrip,
-    pause(value) {
+    pause(value, unlock=true) {
       paused=value;
       directions.clear();
       sprintInputs.clear();
@@ -755,7 +767,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       destination=undefined;
       if (value) {
         releaseGrip(true);
-        if (document.pointerLockElement===canvas) document.exitPointerLock();
+        if (unlock && document.pointerLockElement===canvas) document.exitPointerLock();
+      } else if (mouseAvailable()) {
+        lockPointer();
       }
       schedule(80);
     },

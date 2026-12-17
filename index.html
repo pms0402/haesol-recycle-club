@@ -7,7 +7,8 @@
   <title>분리수거 클럽</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="immersive.css">
-  <script type="module" src="game.js?v=5"></script>
+  <link rel="stylesheet" href="updates.css?v=6">
+  <script type="module" src="game.js?v=6"></script>
 </head>
 <body>
   <header class="top">
@@ -16,6 +17,9 @@
       <div class="top-controls">
         <div class="wallet" aria-label="보유 포인트"><span class="coin" aria-hidden="true">P</span><strong id="balance">0</strong><span class="currency">P</span></div>
         <button class="sound" id="sound" type="button" aria-label="소리 켜기" aria-pressed="false"><span aria-hidden="true">♪</span></button>
+        <button id="updates-open" type="button" aria-haspopup="dialog" aria-controls="updates" aria-keyshortcuts="U">
+          업데이트 <kbd aria-hidden="true">U</kbd>
+        </button>
       </div>
     </div>
   </header>
@@ -99,6 +103,55 @@
               <button type="submit" value="stay">1 · 현장에 남기</button>
               <button type="button" id="recap-next">2 · 다음 구역 →</button>
             </form>
+          </dialog>
+          <dialog id="updates" class="updates" aria-labelledby="updates-title">
+            <header class="updates-header">
+              <h2 id="updates-title">업데이트</h2>
+              <button type="button" class="updates-close" aria-label="업데이트 닫기" autofocus>×</button>
+            </header>
+            <div class="updates-topics" role="group" aria-label="변경 사항 보기">
+              <button type="button" aria-controls="updates-hands" aria-pressed="true">손동작</button>
+              <button type="button" aria-controls="updates-graphics" aria-pressed="false">그래픽 비교</button>
+              <button type="button" aria-controls="updates-stages" aria-pressed="false">스테이지</button>
+            </div>
+            <section id="updates-hands" class="updates-topic" aria-labelledby="updates-hands-title">
+              <h3 id="updates-hands-title">새로 만든 1인칭 손동작</h3>
+              <p>걷기, 달리기, 세척할 때의 손과 손목 움직임을 영상으로 볼 수 있어요.</p>
+              <video class="updates-media" controls playsinline muted preload="none" aria-label="걷기, 달리기, 세척 순서로 보여주는 게임 영상"
+                data-src="assets/updates/hands.mp4" data-poster="assets/updates/hands.webp"></video>
+              <p class="updates-caption">걷기 → 달리기 → 세척</p>
+            </section>
+            <section id="updates-graphics" class="updates-topic" aria-labelledby="updates-graphics-title" hidden>
+              <h3 id="updates-graphics-title">같은 장소의 전후 비교</h3>
+              <p>슬라이더를 움직여 바닥과 벽의 질감, 포장재와 조명을 비교해 보세요.</p>
+              <div id="updates-compare" class="updates-compare updates-media" role="img" aria-label="같은 시점에서 본 업데이트 전후의 분리수거장">
+                <img data-src="assets/updates/yard-after.webp" width="896" height="504" alt="">
+                <img class="updates-before" data-src="assets/updates/yard-before.webp" width="896" height="504" alt="">
+                <span class="updates-compare-line" aria-hidden="true"></span>
+                <span class="updates-before-label" aria-hidden="true">이전</span>
+                <span class="updates-after-label" aria-hidden="true">업데이트 후</span>
+              </div>
+              <label class="updates-range">
+                <span aria-hidden="true">업데이트 후만</span>
+                <input id="updates-split" type="range" min="0" max="100" value="50"
+                  aria-label="업데이트 전후 비교" aria-controls="updates-compare" aria-valuetext="이전과 업데이트 후를 절반씩 표시">
+                <span aria-hidden="true">이전만</span>
+              </label>
+            </section>
+            <section id="updates-stages" class="updates-topic" aria-labelledby="updates-stages-title" hidden>
+              <h3 id="updates-stages-title">구역마다 이어진 하나의 맵</h3>
+              <p>구역 전체에 처음부터 재활용품이 하나씩 놓여 있어요. 배출과 정산을 마치면 다음 구역으로 갈 수 있어요.</p>
+              <img class="updates-media" data-src="assets/updates/yard-large.webp" width="896" height="504"
+                alt="3구역 대형 자원 집하장의 바닥과 재활용품 더미">
+              <dl class="updates-counts">
+                <div><dt>1구역</dt><dd>5,000개</dd></div>
+                <div><dt>2구역</dt><dd>20,000개</dd></div>
+                <div><dt>3구역</dt><dd>60,000개</dd></div>
+              </dl>
+            </section>
+            <footer class="updates-footer">
+              <button type="button">플레이로 돌아가기</button>
+            </footer>
           </dialog>
           <div class="stage-label"><span class="spark" aria-hidden="true">✦</span> 작업 구역</div>
           <div class="stage-inputs" id="materials"></div>

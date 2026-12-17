@@ -1,11 +1,12 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=5";
+import {createStage} from "./stage3d.js?v=6";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
 import {binSpots} from "./models3d.js?v=5";
+import {setupUpdates} from "./updates.js?v=6";
 import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
 
 const $ = (id) => document.getElementById(id);
@@ -1104,7 +1105,7 @@ $("recap-next").addEventListener("click",nextZone);
 $("recap").addEventListener("close",()=>stage?.pause(false));
 setInterval(renderSkills,700);
 window.addEventListener("keydown",event=>{
-  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || $("recap").open) return;
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || $("recap").open || $("updates").open) return;
   if (event.code==="KeyB" && stage) {
     if ($("workshop").open) closeWorkshop();
     else openWorkshop();
@@ -1342,6 +1343,7 @@ function startStage() {
       $("controls-guide").hidden=false;
     }
     $("hud-controls").prepend(document.querySelector(".wallet"),$("sound"));
+    $("hud-controls").append($("updates-open"));
     $("hud-controls").append($("view-tools"));
     $("workshop-stock").append(document.querySelector(".card.shop"));
     $("shop-close").hidden=false;
@@ -1390,6 +1392,11 @@ function newZoneRewards(percent=0) {
 
 state.zoneRewards={...newZoneRewards(settledPercent()),...state.zoneRewards};
 startStage();
+setupUpdates({
+  canOpen:()=>!$("workshop").open && !$("recap").open,
+  onOpen:()=>stage?.pause(true),
+  onClose:restorePointer=>stage?.pause(false,restorePointer),
+});
 resetAutomation(Date.now());
 tickIndustry();
 save();

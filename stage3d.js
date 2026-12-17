@@ -891,7 +891,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     lockPointer,
     setDirection,
     bindGrip,
-    pause(value, unlock=true) {
+    pause(value, managePointer=true) {
       if (paused===value) return;
       paused=value;
       directions.clear();
@@ -900,11 +900,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       destination=undefined;
       if (value) {
         releaseGrip(true);
-        if (unlock && document.pointerLockElement===canvas) {
+        if (managePointer && document.pointerLockElement===canvas) {
           unlockPending=true;
           document.exitPointerLock();
         }
-      } else if (mouseAvailable()) {
+      } else if (managePointer && mouseAvailable()) {
         lockPointer();
       }
       schedule(80);

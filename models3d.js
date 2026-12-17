@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
-import {makeWorkArm} from "./hands3d.js?v=5";
+import {makeWorkArm} from "./hands3d.js?v=7";
 
 const palette = new Map();
 const boxes = new Map();
@@ -260,16 +260,6 @@ export function makeRoom(parent, zone, layout) {
   return room;
 }
 
-export function makeDrop(parent,type) {
-  const root = group(parent);
-  if (type === "paper") box(root,0,0,0,.68,.088,.49,"#ce9a62");
-  else if (type === "plastic") {
-    tube(root,0,0,0,.14,.15,.48,"#a3cbb9");
-    tube(root,0,.27,0,.07,.115,.11,"#8fbdaf");
-  } else tube(root,0,0,0,.18,.17,.14,"#d7957c");
-  return root;
-}
-
 export const binSpots = {
   paper: [4.32,2.78],
   plastic: [4.32,1.70],
@@ -344,6 +334,14 @@ export function makeContact(parent, radius, opacity) {
   return blob;
 }
 
+function carryHandles(parent,width,color) {
+  for (const side of [-1,1]) {
+    const x=side*(width/2+.013);
+    for (const z of [-.043,.043]) bevel(parent,x,.073,z,.042,.023,.017,color,.005,false);
+    bevel(parent,x+side*.017,.078,0,.021,.022,.100,color,.007,false);
+  }
+}
+
 function dividedTray(parent,slots) {
   const tray=group(parent,0,-.072,.020);
   const width=slots===2 ? .465 : .585;
@@ -357,6 +355,7 @@ function dividedTray(parent,slots) {
     bevel(tray,spacing*index-width/2,.041,0,.020,.084,.242,
       outer ? frame : "#a2b1a0",.007,false);
   }
+  carryHandles(tray,width,"#36554d");
   const tint={paper:"#b8904b",plastic:"#438579",metal:"#a65d53"};
   const previews={};
   const cargo=Object.fromEntries(Object.keys(binSpots).map(type=>{
@@ -369,7 +368,7 @@ function dividedTray(parent,slots) {
   }));
   tray.visible=false;
   return {
-    tray,cargo,previews,
+    tray,cargo,previews,width,depth,
     slotX:index=>spacing*(index+.5)-width/2,
   };
 }
@@ -409,19 +408,14 @@ export function makeHands(parent) {
   }
   spray.visible=false;
   nozzle.visible=false;
-  const items=Object.fromEntries(Object.keys(binSpots).map(type=>{
-    const item=makeDrop(held,type);
-    item.scale.setScalar(type==="paper" ? .61 : .52);
-    item.visible=false;
-    return [type,item];
-  }));
   const basket=group(held,0,-.045,.021);
   const frame="#648778";
   box(basket,0,0,0,.41,.048,.25,frame,false);
   for (const x of [-.202,.202]) box(basket,x,.052,0,.027,.12,.25,frame,false);
   for (const z of [-.119,.119]) box(basket,0,.052,z,.41,.12,.027,frame,false);
+  carryHandles(basket,.41,"#36554d");
   const basketContents=group(basket,0,.035,0);
   const trays={2:dividedTray(held,2),3:dividedTray(held,3)};
   root.traverse(part=>{ part.castShadow=false; });
-  return {root,arms,held,items,basket,basketContents,trays,nozzle,spray};
+  return {root,arms,held,basket,basketContents,trays,nozzle,spray};
 }

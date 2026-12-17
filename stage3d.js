@@ -1,11 +1,12 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=5";
-import {makePileField} from "./piles3d.js?v=5";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=7";
+import {makePileField} from "./piles3d.js?v=7";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
-import {poseWorkHand} from "./hands3d.js?v=5";
+import {gripNozzle,poseWorkHand,restWorkSleeve} from "./hands3d.js?v=7";
+import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=7";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
-import {showWaste} from "./waste3d.js?v=5";
+import {showWaste} from "./waste3d.js?v=7";
 
 const eyeHeight=1.72;
 const walkSpeed=.00284;
@@ -110,6 +111,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   const handsScene=new THREE.Scene();
   const hands=makeHands(handsScene);
+  const grasp=createGraspDisplay(handsScene,hands);
   let basketPieces;
   handsScene.environment=reflection.texture;
   handsScene.environmentIntensity=.35;
@@ -164,6 +166,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let releasedAction;
   let input;
   let gesture;
+  let gripSequence;
   let paused=false;
   let shopNear=false;
   let scanTarget;
@@ -188,7 +191,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
           fields.set(cell.id,field);
           renderer.shadowMap.needsUpdate=true;
         }
-        field.update(state.jobs,state.day,gesture);
+        field.update(state.jobs,state.day,gripSequence?.isolated ?? gesture);
         if (!cell.bins) {
           cell.bins=new THREE.Group();
           cell.bins.position.set(cell.x,0,cell.z);
@@ -395,7 +398,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   }
 
   function findFocus() {
-    if (input || paused) return;
+    if (input || paused || (gripSequence?.isolated && gripSequence.end!==undefined &&
+      state.jobs[gripSequence.point.type].stock[gripSequence.point.id])) return;
     let next;
     let nearest=Infinity;
     let assistance;
@@ -437,6 +441,120 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     } else focus=next;
   }
 
+  function startGrasp(motion,now) {
+    if (motion.kind==="wash") return;
+    const ids=state.cargo[motion.type];
+    const singleDrop=motion.kind==="drop" && ids.length===1 && state.slots===1;
+    const point=layout.points[singleDrop ? ids[0] : motion.sampleId];
+    if (!point) return;
+    const pickup=motion.kind==="pickup";
+    gripSequence={
+      point,motion,start:now,amount:motion.fraction,base:pickup ? 0 : motion.fraction,
+      y:elevation(point),prep:state.jobs[point.type].prep[point.id],
+      isolated:!singleDrop ? {type:point.type,sampleId:point.id,isolated:true} : undefined,
+    };
+  }
+
+  function binGripPose(sequence,carry,depth) {
+    const {x,z}=sequence.motion.bin;
+    const rotation=camera.quaternion.clone().multiply(carry.rotation);
+    return viewPose(camera,x,.83-depth,z,rotation,sequence.point.scale);
+  }
+
+  function drawObjectGrip(now,alpha,carrySway) {
+    grasp.item.visible=false;
+    const aspect=handsCamera.aspect;
+    const smooth=THREE.MathUtils.smoothstep;
+    const sequence=gripSequence;
+    if (!paused && sequence) {
+      const {point,motion}=sequence;
+      const {kind,effect}=motion;
+      const carry=carryGripPose(point,carrySway,aspect);
+      const atBin=kind==="drop";
+      const floor=atBin ? carry : floorGripPose(camera,point,sequence.y);
+      const released=sequence.end!==undefined;
+      const returnTime=sequence.pickup ? 390 : sequence.deposit ? 235 : 185;
+      const done=released ? (now-sequence.end)/returnTime : 0;
+      if (done>=1 || (released && reducedMotion.matches)) {
+        gripSequence=undefined;
+      } else {
+        const elapsed=now-sequence.start;
+        const reach=reachProgress(elapsed,reducedMotion.matches);
+        const progress=mix(sequence.amount,motion.fraction,alpha);
+        sequence.amount=progress;
+        const closing=smooth(elapsed,78,181);
+        const grip=atBin || reducedMotion.matches ? 1 : closing;
+        const isPickup=kind==="pickup";
+        const isPress=effect==="press";
+        const work=kind==="work";
+        let pose=floor;
+        let lock=reach;
+        let close=grip;
+        let prep=sequence.prep;
+        let workPose=work ? {...motion,fraction:mix(sequence.base,progress,grip)} : undefined;
+
+        if (isPickup) {
+          const lift=smooth(progress,.11,1)*grip;
+          const raised={
+            position:floor.position.clone().add(new THREE.Vector3(.034,.225,.13).multiplyScalar(lift)),
+            rotation:floor.rotation.clone().multiply(new THREE.Quaternion()
+              .setFromAxisAngle(new THREE.Vector3(1,0,0),lift*.43)),
+            scale:mix(floor.scale,point.scale,lift*.46),
+          };
+          pose=raised;
+        } else if (atBin) {
+          pose=blendGripPose(carry,binGripPose(sequence,carry,-.066),smooth(progress,0,1));
+          close=1-.35*smooth(progress,.81,1);
+        }
+        if (released) {
+          const eased=smooth(done,0,1);
+          const start=sequence.lastPose ?? pose;
+          if (sequence.pickup) {
+            const single=state.slots===1 && state.load[point.type]===1;
+            const stow=single ? carry : {
+              ...carry,position:carry.position.clone().set(0,-.267,-.63),
+              rotation:carry.rotation.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),.45)),
+            };
+            const lift=sequence.workHands ? smooth(done,.26,1) : eased;
+            pose=blendGripPose(start,stow,lift);
+            close=single ? 1 : 1-smooth(done,.66,1);
+            lock=single ? 1 : 1-smooth(done,.78,1);
+            prep=sequence.pickup.prep;
+            workPose=undefined;
+          } else if (sequence.deposit) {
+            pose=blendGripPose(start,binGripPose(sequence,carry,.32),done*done);
+            lock=1-smooth(done,0,.84);
+            close=0;
+            prep={prepared:true};
+          } else {
+            pose=blendGripPose(start,floor,eased);
+            lock*=1-eased;
+            close*=1-eased;
+            prep=state.jobs[point.type].prep[point.id];
+            workPose=undefined;
+          }
+        }
+        if (!released) sequence.lastPose=pose;
+        const target=grasp.show(point,atBin ? {prepared:true} : prep,workPose,pose);
+        const style=sequence.pickup || atBin || !work ? "side" : isPress ? "press" : "part";
+        grasp.touch(target,{style,reach:lock,close,aspect});
+        if (sequence.pickup && sequence.workHands && done<.31) {
+          grasp.shiftHands(sequence.workHands,smooth(done,0,.31));
+        }
+        return true;
+      }
+    }
+
+    const held=state.activeLoad;
+    if (held && state.load[held]===1 && state.slots===1) {
+      const point=layout.points[state.cargo[held][0]];
+      const target=grasp.show(point,{prepared:true},undefined,carryGripPose(point,carrySway,aspect));
+      if (!gesture || gesture.kind==="drop") grasp.touch(target,{style:"side",aspect});
+      return true;
+    }
+    return false;
+  }
+
   function drawHands(now,moving,running,alpha) {
     const loaded=Object.keys(state.load).filter(type=>state.load[type]>0);
     const held=state.activeLoad;
@@ -471,7 +589,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     hands.root.position.x=mix(hands.root.position.x,stride*.013+swipe+lookSwayX,alpha);
     hands.root.position.z=mix(hands.root.position.z,-.59-(action ? .085 : 0)-settle*.023,alpha);
     hands.held.position.y=mix(hands.held.position.y,.028-carrySway*.65-(releasedAction==="pickup" ? settle*.047 : 0),alpha);
-    hands.held.rotation.x=mix(hands.held.rotation.x,carrySway*4+settle*.14,alpha);
+    const tipTray=action==="drop" && (bulk || divided) ? amount*.49 : 0;
+    hands.held.rotation.x=mix(hands.held.rotation.x,carrySway*4+settle*.14-tipTray,alpha);
     hands.held.rotation.z=mix(hands.held.rotation.z,carrySway*3,alpha);
 
     for (const [i,rig] of hands.arms.entries()) {
@@ -506,6 +625,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       else if (wash) curl=operating ? .81 : .38;
       else if (working) curl=i===1 ? .30+amount*.55 : .28+amount*.24;
 
+      restWorkSleeve(rig,side,alpha);
       poseWorkHand(rig,side,{
         curl,
         spread:working ? (press || action==="pickup" ? 1.11-amount*.46 : .28) : mix(.91,.19,runWeight),
@@ -515,6 +635,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         wristYaw:turn && i===1 ? -amount*.42 : -swipe*.72,
         wristRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
       },alpha);
+      if (operating) gripNozzle(rig,alpha);
     }
     hands.nozzle.visible=wash;
     hands.spray.visible=wash && (gesture.fraction>0 || gesture.sweep!==0);
@@ -522,17 +643,19 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       hands.spray.scale.z=reduced ? .92 : .89+Math.sin(now*.048)*.11;
       hands.spray.rotation.z=reduced ? 0 : Math.sin(now*.032)*.09;
     }
-    hands.basket.visible=bulk && !divided;
+    const holdingPiece=drawObjectGrip(now,alpha,carrySway);
+    hands.basket.visible=bulk && !divided && !holdingPiece;
+    if (hands.basket.visible && (!gesture || action==="drop")) {
+      grasp.holdCarrier(hands.basket,.482,.25,handsCamera.aspect);
+    }
     if (hands.basket.visible && state.cargo[held]!==basketPieces) {
       basketPieces=state.cargo[held];
       displayCargo(hands.basketContents,basketPieces,.35,.18,3);
     }
-    for (const [type,item] of Object.entries(hands.items)) {
-      item.visible=type===held && !bulk && !divided;
-    }
     for (const [slots,view] of Object.entries(hands.trays)) {
-      view.tray.visible=divided && Number(slots)===state.slots;
+      view.tray.visible=!holdingPiece && divided && Number(slots)===state.slots;
       if (!view.tray.visible) continue;
+      if (!gesture || action==="drop") grasp.holdCarrier(view.tray,view.width+.072,view.depth,handsCamera.aspect);
       for (const [type,cargo] of Object.entries(view.cargo)) {
         const index=loaded.indexOf(type);
         cargo.visible=index!==-1;
@@ -608,7 +731,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     renderer.render(scene,camera);
     renderer.clearDepth();
     renderer.render(handsScene,handsCamera);
-    if (!request && (now<animateUntil || robotMoving || directions.size || path.length)) request=requestAnimationFrame(render);
+    if (!request && (now<animateUntil || robotMoving || directions.size || path.length)) {
+      request=requestAnimationFrame(render);
+    }
   }
 
   function schedule(duration=460) {
@@ -648,6 +773,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       focus=undefined;
       pickupBurst=undefined;
       basketPieces=undefined;
+      gripSequence=undefined;
       directions.clear();
       sprintInputs.clear();
       for (const prop of Object.values(props)) prop.drop.visible=false;
@@ -656,6 +782,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     for (const [type,prop] of Object.entries(props)) {
       const drop=next.manualDrop;
       if (!reducedMotion.matches && !changeYard && drop?.type===type && state.manualDrop!==drop) {
+        if (gripSequence?.motion.kind==="drop" && gripSequence.point.id===drop.pieces[0]) {
+          gripSequence.deposit=true;
+          continue;
+        }
         displayCargo(prop.form,drop.pieces,.58,.38,4);
         prop.bin=drop;
         prop.drop.visible=true;
@@ -665,11 +795,13 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (!reducedMotion.matches && !changeYard && next.manualPickup && next.manualPickup!==state.manualPickup) {
       pickupBurst={...next.manualPickup,start:now};
     }
+    if (!changeYard && next.manualPickup && state.manualPickup!==next.manualPickup &&
+      gripSequence?.point.id===next.manualPickup.id) {
+      gripSequence.pickup=next.manualPickup;
+    }
     for (const type of Object.keys(binSpots)) {
       const ids=next.cargo[type];
       if (!changeYard && ids===state.cargo[type]) continue;
-      const point=layout.points[ids[0]];
-      if (point) showPackedWaste(hands.items[type],point,Math.min(.41,Math.max(...wasteDimensions(point,compressible(point)))));
       for (const view of Object.values(hands.trays)) displayCargo(view.previews[type],ids,.143,.18,2);
     }
     state=next;
@@ -900,6 +1032,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       destination=undefined;
       if (value) {
         releaseGrip(true);
+        gripSequence=undefined;
         if (managePointer && document.pointerLockElement===canvas) {
           unlockPending=true;
           document.exitPointerLock();
@@ -911,12 +1044,27 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     },
     isNearShop:()=>shopNear,
     setGesture(value,completed=false) {
-      if (completed && gesture) {
-        releasedAction=gesture.kind;
-        actionAt=performance.now();
+      const now=performance.now();
+      if (value) {
+        if (!gesture) {
+          gripSequence=undefined;
+          startGrasp(value,now);
+        }
+        if (gripSequence) gripSequence.motion=value;
+      } else if (gesture) {
+        if (completed) {
+          releasedAction=gesture.kind;
+          actionAt=now;
+        }
+        if (gripSequence) {
+          gripSequence.end=now;
+          if (!reducedMotion.matches && gesture.kind==="work" && gesture.fraction===1 && gripSequence.lastPose) {
+            gripSequence.workHands=grasp.captureHands();
+          }
+        }
       }
       gesture=value;
-      schedule(completed ? 400 : 190);
+      schedule(value ? 260 : 440);
     },
     getNearby:()=>focus?.reachable ? focus : undefined,
     getFocus:()=>focus,

@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {shadowTexture,texture} from "./visuals3d.js?v=5";
-import {compressible,gestureLength,pressShape,wasteById,wasteDimensions,wasteModes} from "./waste.js";
-import {wasteRecipe} from "./waste3d.js?v=5";
+import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
+import {wasteProgress,wasteRecipe} from "./waste3d.js?v=7";
 
 const dummy=new THREE.Object3D();
 const blobDummy=new THREE.Object3D();
@@ -43,9 +43,9 @@ function shadowField(parent,points,offset) {
   shadows.renderOrder=1;
   shadows.frustumCulled=false;
   parent.add(shadows);
-  return (point,scale,lift)=>{
+  return (point,scale)=>{
     const [w,,d]=wasteById[point.variant].size;
-    const scaleAtFloor=point.y>.49 ? minScale : scale*(1-lift*.47);
+    const scaleAtFloor=point.y>.49 ? minScale : scale;
     blobDummy.position.set(point.x+.10*scale,.012+(point.id-offset)*.000001,point.z-.15*scale);
     blobDummy.rotation.y=point.angle;
     blobDummy.scale.set(scaleAtFloor*(w+.33),1,scaleAtFloor*(d+.27));
@@ -58,7 +58,6 @@ function shadowField(parent,points,offset) {
 function instances(parent,variant,points,drawShadow) {
   const info=wasteById[variant];
   const [w,h,d]=info.size;
-  const modes=wasteModes[info.prep];
   const dirty=points.some(point=>point.dirty);
   const specs=[...wasteRecipe(variant)];
   if (dirty) specs.push({geometry:dirtGeometry,material:dirtDecal(),at:[0,h*.45,d*.503],tag:"dirt",rotation:[0,0,-.15]});
@@ -73,27 +72,17 @@ function instances(parent,variant,points,drawShadow) {
 
   function pose(index,point,amount,prep={},motion) {
     const scale=amount>0 ? point.scale*amount : minScale;
-    const lift=motion?.kind==="pickup" ? motion.fraction : 0;
-    const phase=prep.phase ?? 0;
-    const work=(mode)=>{
-      const index=modes.indexOf(mode);
-      if (index<0 || point.loose) return 0;
-      if (prep.prepared || index<phase) return 1;
-      if (motion?.kind==="work" && motion.effect===mode) return motion.fraction;
-      return index===phase ? Math.max(0,Math.min(1,(prep.progress ?? 0)/gestureLength[mode])) : 0;
-    };
-    const {height:reducedHeight,spread}=pressShape(info.type,work("press"));
-    dummy.rotation.set((point.tilt ?? 0)+lift*.68,point.angle,point.tilt ? -point.tilt*.50 : 0);
+    const {press,pull,turn}=wasteProgress(point,prep,motion);
+    const {height:reducedHeight,spread}=pressShape(info.type,press);
+    dummy.rotation.set(point.tilt ?? 0,point.angle,point.tilt ? -point.tilt*.50 : 0);
     for (const [i,part] of parts.entries()) {
       const spec=specs[i];
       let dx=0,dy=0,sx=1,sy=1,sz=1,twist=0;
       if (spec.tag==="label") {
-        const pull=Math.max(work("peel"),work("tape"));
         dx=w*.44*pull;
         dy=h*.23*pull;
         sx=sy=sz=1-pull;
       } else if (spec.tag==="cap") {
-        const turn=Math.max(work("open"),work("twist"));
         dy=h*.57*turn;
         twist=turn*Math.PI*2;
         sx=sy=sz=turn>.96 ? 0 : 1;
@@ -108,7 +97,7 @@ function instances(parent,variant,points,drawShadow) {
       const roll=dummy.rotation.z;
       offset.set((spec.at[0]+dx)*spread,(spec.at[1]+dy)*reducedHeight,spec.at[2]*spread)
         .multiplyScalar(scale).applyQuaternion(dummy.quaternion);
-      dummy.position.set(point.x,point.y+lift*.43,point.z).add(offset);
+      dummy.position.set(point.x,point.y,point.z).add(offset);
       dummy.rotation.set(pitch+spec.rotation[0],yaw+spec.rotation[1]+twist,roll+spec.rotation[2]);
       dummy.scale.set(Math.max(minScale,scale*spread*sx),Math.max(minScale,scale*reducedHeight*sy),
         Math.max(minScale,scale*spread*sz));
@@ -117,7 +106,7 @@ function instances(parent,variant,points,drawShadow) {
       part.instanceMatrix.needsUpdate=true;
       dummy.rotation.set(pitch,yaw,roll);
     }
-    drawShadow(point,scale,lift);
+    drawShadow(point,scale);
   }
 
   for (const [index,point] of points.entries()) {
@@ -202,7 +191,8 @@ export function makePileField(scene,layout) {
         set.points.forEach((point,index)=>{
           if (!changed && !moved.has(point.id) && point.id!==set.motion?.sampleId && point.id!==active?.sampleId) return;
           const placed=point.y===levels[point.id-offset] ? point : {...point,y:levels[point.id-offset]};
-          set.items.pose(index,placed,job.stock[point.id] ? 1 : 0,job.prep[point.id],point.id===active?.sampleId ? active : undefined);
+          const action=point.id===active?.sampleId ? active : undefined;
+          set.items.pose(index,placed,job.stock[point.id] && !action?.isolated ? 1 : 0,job.prep[point.id],action);
         });
         set.revision=job.revision;
         set.day=day;

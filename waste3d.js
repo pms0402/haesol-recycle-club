@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {kraftTexture,randomFrom,texture} from "./visuals3d.js?v=5";
-import {wasteById} from "./waste.js";
+import {gestureLength,wasteById,wasteModes} from "./waste.js";
 
 const recipes=new Map();
 const materials=new Map();
@@ -268,6 +268,36 @@ export function wasteRecipe(id) {
     recipes.set(id,info.type==="paper" ? paper(info) : info.type==="plastic" ? plastic(info) : metal(info));
   }
   return recipes.get(id);
+}
+
+export function wasteProgress(point,prep={},motion) {
+  const modes=wasteModes[wasteById[point.variant].prep];
+  const phase=prep.phase ?? 0;
+  const work=mode=>{
+    const index=modes.indexOf(mode);
+    if (index<0 || point.loose) return 0;
+    if (prep.prepared || index<phase) return 1;
+    if (motion?.kind==="work" && motion.effect===mode) return motion.fraction;
+    return index===phase ? THREE.MathUtils.clamp((prep.progress ?? 0)/gestureLength[mode],0,1) : 0;
+  };
+  return {pull:Math.max(work("peel"),work("tape")),turn:Math.max(work("open"),work("twist")),
+    press:work("press"),effect:motion?.effect};
+}
+
+export function poseWaste(group,id,{pull,turn,effect}) {
+  const [width,height]=wasteById[id].size;
+  wasteRecipe(id).forEach((part,index)=>{
+    const mesh=group.children[index];
+    const label=part.tag==="label";
+    const cap=part.tag==="cap";
+    mesh.position.set(part.at[0]+(label ? width*.44*pull : 0),
+      part.at[1]+(label ? height*.23*pull : cap ? height*.57*turn : 0),part.at[2]);
+    mesh.rotation.y=part.rotation[1]+(cap ? turn*Math.PI*2 : 0);
+    const pulling=effect==="tape" || effect==="peel";
+    const turning=effect==="twist" || effect==="open";
+    mesh.scale.setScalar(label ? 1-pull*(pulling ? .48 : 1) : 1);
+    mesh.visible=!(cap && turn>.96 && !turning);
+  });
 }
 
 export function showWaste(group,id,maxSize) {

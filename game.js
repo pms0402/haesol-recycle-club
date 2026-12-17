@@ -1,11 +1,11 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=6";
+import {createStage} from "./stage3d.js?v=7";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=5";
+import {binSpots} from "./models3d.js?v=7";
 import {setupUpdates} from "./updates.js?v=6";
 import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
 
@@ -273,8 +273,9 @@ function collectDebris(type,id) {
   const picked=selectCartPieces(state,layout,[point,...nearby],batch,machine());
   const taken=picked.length;
   if (!taken) return;
+  const prep=job.prep[id];
   for (const material of types) takeFromGround(material,picked.filter(piece=>piece.type===material));
-  manualPickup={x:point.x,y:stage.getNearby()?.y ?? point.y,z:point.z};
+  manualPickup={id,prep,x:point.x,y:stage.getNearby()?.y ?? point.y,z:point.z};
   state.charges.sweep=false;
   const after=cleanupCounts();
   if (!rewardCleanup(before,after)) {
@@ -790,13 +791,14 @@ function startGrip() {
   const base=Math.max(0,Math.min(.97,progress));
   const scale=Math.max(.59,Math.min(1.14,$("scene-3d").clientHeight/395));
   const assist=step.tool ? equipmentValue(state,step.tool) : 1;
-  grip={type,sampleId:point.kind==="work" ? point.id : undefined,step,base,fraction:base,reach:step.distance*scale*assist,travel:0,played:false,direction:0,reversed:false};
+  const bin=point.kind==="bin" ? {x:point.x,z:point.z} : undefined;
+  grip={type,bin,sampleId:point.kind==="work" ? point.id : undefined,step,base,fraction:base,reach:step.distance*scale*assist,travel:0,played:false,direction:0,reversed:false};
   showGrip();
   return true;
 }
 
 function showGrip() {
-  stage.setGesture({type:grip.type,sampleId:grip.sampleId,kind:grip.step.kind,axis:grip.step.axis,effect:grip.step.effect,
+  stage.setGesture({type:grip.type,sampleId:grip.sampleId,bin:grip.bin,kind:grip.step.kind,axis:grip.step.axis,effect:grip.step.effect,
     fraction:grip.fraction,sweep:(grip.sweep ?? 0)/grip.reach,value:(grip.step.length ?? 1)*grip.fraction});
   updateAim();
 }

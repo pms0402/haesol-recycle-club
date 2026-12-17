@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {shadowTexture,texture} from "./visuals3d.js";
+import {shadowTexture,texture} from "./visuals3d.js?v=5";
 import {compressible,gestureLength,pressShape,wasteById,wasteDimensions,wasteModes} from "./waste.js";
-import {wasteRecipe} from "./waste3d.js";
+import {wasteRecipe} from "./waste3d.js?v=5";
 
 const dummy=new THREE.Object3D();
 const blobDummy=new THREE.Object3D();

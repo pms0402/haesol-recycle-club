@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {kraftTexture,texture} from "./visuals3d.js";
+import {kraftTexture,randomFrom,texture} from "./visuals3d.js?v=5";
 import {wasteById} from "./waste.js";
 
 const recipes=new Map();
@@ -26,8 +26,10 @@ function labelMaterial(entry,style="wrap") {
   if (materials.has(key)) return materials.get(key);
   const wrap=style==="wrap";
   const map=texture(wrap ? 512 : 256,wrap ? 220 : 192,(c,w,h)=>{
-    const fade=c.createLinearGradient(0,0,w,h);
+    const random=randomFrom(Array.from(entry.id).reduce((seed,letter)=>seed*33+letter.charCodeAt(0),5381));
+    const fade=c.createLinearGradient(0,0,w*.52,h);
     fade.addColorStop(0,entry.color);
+    fade.addColorStop(.69,entry.color);
     fade.addColorStop(1,entry.accent);
     c.fillStyle=fade;
     c.fillRect(0,0,w,h);
@@ -51,14 +53,27 @@ function labelMaterial(entry,style="wrap") {
         for(let n=0;n<22;n++) c.fillRect(88+n*5.0,73,n%3===0 ? 3 : 1,29);
         c.fillRect(88,111,61,2);c.fillRect(88,117,41,2);
       } else {
+        c.save();
+        c.translate(x,h*.48);
+        c.rotate(-.12);
         c.fillStyle=entry.accent;
-        c.beginPath();c.arc(x,h*.48,h*.31,0,Math.PI*2);c.fill();
-        c.fillStyle="#243831";
+        c.beginPath();
+        c.roundRect(-w*.193,-h*.22,w*.386,h*.44,h*.09);
+        c.fill();
+        c.strokeStyle="#fff9da90";
+        c.lineWidth=1.6;
+        c.stroke();
+        c.restore();
+        c.fillStyle="#253633";
         c.textAlign="center";
         c.font='900 '+(entry.mark.length>3 ? 29 : 42)+'px "Noto Sans CJK KR",sans-serif';
         c.fillText(entry.mark,x,h*.55);
         c.font="700 10px system-ui,sans-serif";
         c.fillText(entry.type==="metal" ? "RECYCLE  /  METAL" : entry.type==="plastic" ? "PET  ·  1" : "PAPER  ♻",x,h*.83);
+        const barx=x+w*.15;
+        for (let n=0;n<12;n++) c.fillRect(barx+n*1.65,h*.873,n%3===0 ? 1.15 : .57,h*.059);
+        c.fillStyle="#fff6cf89";
+        c.fillRect(x-w*.18,h*.19,w*.13,h*.015);
         c.strokeStyle="#fff7ca";
         c.lineWidth=2;
         for(const [dx,dy] of [[-67,-21],[75,16],[54,-50]]) {
@@ -66,8 +81,24 @@ function labelMaterial(entry,style="wrap") {
         }
       }
     }
+    for (let i=0;i<190;i++) {
+      const x=random()*w,y=random()*h;
+      c.strokeStyle=i%3===0 ? "#fffce835" : "#382b2329";
+      c.lineWidth=i%6===0 ? 1.35 : .65;
+      c.beginPath();
+      c.moveTo(x,y);
+      c.lineTo(x+1+random()*8,y+(random()-.5)*4);
+      c.stroke();
+    }
+    if (wrap) {
+      c.fillStyle="#fffce3a0";
+      c.fillRect(0,1,w,1.25);
+      c.fillStyle="#45403569";
+      c.fillRect(0,h-2,w,1.4);
+    }
   });
-  const mat=new THREE.MeshStandardMaterial({map,roughness:entry.type==="metal" ? .41 : .66,metalness:entry.type==="metal" ? .20 : 0});
+  const metallic=entry.type==="metal";
+  const mat=new THREE.MeshStandardMaterial({map,roughness:metallic ? .37 : .67,metalness:metallic ? .28 : 0});
   materials.set(key,mat);
   return mat;
 }
@@ -91,8 +122,13 @@ function paper(entry) {
   switch(entry.form) {
     case "box": {
       const body=block(0,h/2,0,w,h,d,[fiber,fiber,fiber,fiber,labelMaterial(entry,entry.prep==="tape" ? "parcel" : "badge"),fiber]);
-      return entry.prep==="tape" ? [body,block(0,h+.011,0,w*.13,.018,d*1.03,accent,"label")] :
-        [body,block(0,h*.926,d*.506,w*.86,.031,.012,accent)];
+      if (entry.prep!=="tape") return [body,block(0,h*.926,d*.506,w*.86,.031,.012,accent)];
+      const seam=material("#8a6b44",.92);
+      const tape=material(entry.accent,.57);
+      return [body,
+        block(0,h+.002,0,w*.014,.004,d*.98,seam),
+        block(0,h+.009,0,w*.112,.011,d*1.015,tape,"label"),
+        block(0,h*.96,d*.504,w*.112,h*.058,.012,tape,"label")];
     }
     case "folded":
       return [.0,.064,.125].map((y,i)=>item(curvedPaper(w*(1-i*.105),.056,d*(1-i*.12)),fiber,
@@ -148,7 +184,7 @@ const bottleProfiles={
 
 function plastic(entry) {
   const [w,h,d]=entry.size;
-  const body=new THREE.MeshPhysicalMaterial({color:entry.color,roughness:.36,clearcoat:.52,clearcoatRoughness:.25});
+  const body=new THREE.MeshPhysicalMaterial({color:entry.color,roughness:.31,clearcoat:.72,clearcoatRoughness:.19});
   const cap=material(entry.accent,.53);
   const bottle=bottleProfiles[entry.form];
   if (bottle) {
@@ -187,7 +223,7 @@ function plastic(entry) {
 function metal(entry) {
   const [w,h,d]=entry.size;
   const sleeve=labelMaterial(entry);
-  const rim=material("#dae3de",.28,.49);
+  const rim=material("#dae0db",.27,.76);
   const enamel=material(entry.color,.37,.22);
   const dark=material("#83918c",.34,.45);
   if(entry.form==="square") {
@@ -218,7 +254,8 @@ function metal(entry) {
     cylinder(0,h*.071,0,w*.501,w*.485,h*.065,rim),
     cylinder(0,h*.924,0,w*.479,w*.503,h*.075,rim),
     cylinder(0,h*.965,0,w*.426,w*.426,h*.022,dark),
-    ovalRing(w*.045,h*.995,w*.065,w*.094,w*.019,rim)];
+    ovalRing(w*.045,h*.995,w*.065,w*.094,w*.019,rim),
+    cylinder(-w*.021,h*.988,w*.02,w*.025,w*.030,h*.018,rim,"body",10)];
   if(entry.form==="ribbed") {
     for(let i=0;i<3;i++) parts.push(ovalRing(0,h*(.25+i*.19),0,w*.489,w*.013,rim));
   }

@@ -56,8 +56,8 @@ export function pavingTexture(zone) {
   return cached("paving-"+zone,()=>{
     const colors=yardColors[zone];
     const w=2048,h=1536;
-    const random=randomFrom(641+zone*203);
     function paint(c,grain) {
+      const random=randomFrom(641+zone*203);
       c.fillStyle=colors.joint;
       c.fillRect(0,0,w,h);
       const tilesX=12,tilesY=12;
@@ -67,13 +67,17 @@ export function pavingTexture(zone) {
         const base=colors.tile.map(n=>n+(random()-.5)*9);
         const tint=offset=>"rgb("+base.map(n=>Math.round(n+offset)).join(",")+")";
         const slope=c.createLinearGradient(x,y,x+sw,y+sh);
-        slope.addColorStop(0,tint(5));
-        slope.addColorStop(1,tint(-5));
+        slope.addColorStop(0,tint(8));
+        slope.addColorStop(.52,tint(0));
+        slope.addColorStop(1,tint(-10));
         c.fillStyle=slope;
         c.fillRect(x+1,y+1,sw-2,sh-2);
-        c.fillStyle=tint(15);
+        c.fillStyle=tint(14);
         c.fillRect(x+2,y+2,sw-3,.9);
         c.fillRect(x+2,y+2,.85,sh-3);
+        c.fillStyle=tint(-19);
+        c.fillRect(x+1,y+sh-2,sw-2,1.6);
+        c.fillRect(x+sw-2,y+1,1.3,sh-2);
         for(let k=0;k<7;k++){
           const u=x+3+random()*(sw-6);
           const v=y+3+random()*(sh-6);
@@ -89,7 +93,7 @@ export function pavingTexture(zone) {
       if (grain) {
         c.save();
         c.globalCompositeOperation="multiply";
-        c.globalAlpha=.46;
+        c.globalAlpha=.54;
         for(let y=0;y<h;y+=538) for(let x=0;x<w;x+=538) c.drawImage(grain,x,y,538,538);
         c.restore();
       }
@@ -103,6 +107,22 @@ export function pavingTexture(zone) {
         c.fillStyle=color;
         c.fillRect(x,y,x2-x,y2-y);
       };
+      for (let i=0;i<45;i++) {
+        const x=random()*w;
+        const y=random()*h;
+        const radius=14+random()*67;
+        c.save();
+        c.translate(x,y);
+        c.rotate(random()*Math.PI);
+        c.scale(1,.22+random()*.44);
+        const stain=c.createRadialGradient(0,0,0,0,0,radius);
+        stain.addColorStop(0,i%3===0 ? "#473e2f30" : "#564d4925");
+        stain.addColorStop(.52,"#61594c14");
+        stain.addColorStop(1,"#61594c00");
+        c.fillStyle=stain;
+        c.fillRect(-radius,-radius,2*radius,2*radius);
+        c.restore();
+      }
       coat(3.55,.06,5.05,3.45,"#62574326");
       coat(3.24,-3.52,5.10,-1.92,"#6c60492b");
       c.strokeStyle=colors.line;
@@ -119,7 +139,12 @@ export function pavingTexture(zone) {
       stroke(-5.63,-8.72,-5.63,3.84);
       stroke(-5.50,2.83,.85,2.83);
       c.setLineDash([]);
-      c.globalAlpha=1;
+      for (let i=0;i<1330;i++) {
+        const x=random()*w,y=random()*h;
+        if ((x%(w/12))<2 || (y%(h/12))<2) continue;
+        c.fillStyle=i%4===0 ? "#e0d8b66b" : "#5c554325";
+        c.fillRect(x,y,1+random()*2.4,1+random()*1.5);
+      }
     }
     const map=texture(w,h,c=>paint(c,null));
     void visualAssets.then(grain=>{
@@ -127,6 +152,69 @@ export function pavingTexture(zone) {
       paint(map.image.getContext("2d"),grain);
       map.needsUpdate=true;
     });
+    return map;
+  });
+}
+
+export function pavingRelief() {
+  return cached("paving-relief",()=>{
+    const w=768,h=576;
+    function paint(c,grain) {
+      c.fillStyle="#8c8c8c";
+      c.fillRect(0,0,w,h);
+      if (grain) {
+        c.globalAlpha=.42;
+        for (let y=0;y<h;y+=192) for (let x=0;x<w;x+=192) c.drawImage(grain,x,y,192,192);
+        c.globalAlpha=1;
+      }
+      c.fillStyle=noisePattern(c,1923,103);
+      c.fillRect(0,0,w,h);
+      c.fillStyle="#646464";
+      for (let n=0;n<12;n++) {
+        c.fillRect(n*w/12,0,1,h);
+        c.fillRect(0,n*h/12,w,1);
+      }
+    }
+    const map=texture(w,h,c=>paint(c,null));
+    map.colorSpace=THREE.NoColorSpace;
+    void visualAssets.then(grain=>{
+      if (!grain) return;
+      paint(map.image.getContext("2d"),grain);
+      map.needsUpdate=true;
+    });
+    return map;
+  });
+}
+
+export function yardSky() {
+  return cached("yard-sky",()=>{
+    const map=texture(1024,512,(c,w,h)=>{
+      const gradient=c.createLinearGradient(0,0,0,h);
+      gradient.addColorStop(0,"#627f9b");
+      gradient.addColorStop(.33,"#91abbd");
+      gradient.addColorStop(.49,"#bfc9ca");
+      gradient.addColorStop(.58,"#afb3ad");
+      gradient.addColorStop(1,"#7c8179");
+      c.fillStyle=gradient;
+      c.fillRect(0,0,w,h);
+      const rand=randomFrom(495);
+      for (let i=0;i<36;i++) {
+        const x=rand()*w,y=(.32+rand()*.14)*h,r=18+rand()*80;
+        for (const edge of [-w,0,w]) {
+          c.save();
+          c.translate(x+edge,y);
+          c.scale(1,.07+rand()*.05);
+          const cloud=c.createRadialGradient(0,0,0,0,0,r);
+          cloud.addColorStop(0,"#f8f5e347");
+          cloud.addColorStop(.5,"#e9eef137");
+          cloud.addColorStop(1,"#e9eef100");
+          c.fillStyle=cloud;
+          c.fillRect(-r,-r,2*r,2*r);
+          c.restore();
+        }
+      }
+    });
+    map.mapping=THREE.EquirectangularReflectionMapping;
     return map;
   });
 }
@@ -143,6 +231,14 @@ export function plasterTexture(base,trim) {
       gradient.addColorStop(1,"transparent");
       c.fillStyle=gradient;
       c.fillRect(x-r,y-r,r*2,r*2);
+    }
+    for (let i=0;i<56;i++) {
+      const x=rand()*w,y=rand()*h*.48;
+      const streak=c.createLinearGradient(0,y,0,y+120);
+      streak.addColorStop(0,"#40463a17");
+      streak.addColorStop(1,"#40463a00");
+      c.fillStyle=streak;
+      c.fillRect(x,y,1+rand()*6,35+rand()*85);
     }
     c.fillStyle=trim;
     c.fillRect(0,h*.68,w,h*.32);
@@ -207,8 +303,8 @@ export function kraftTexture(printed=false) {
 export function shadowTexture() {
   return cached("contact",()=>texture(64,64,(c,w,h)=>{
     const shadow=c.createRadialGradient(w/2,h/2,3,w/2,h/2,w/2);
-    shadow.addColorStop(0,"rgba(44,35,36,.58)");
-    shadow.addColorStop(.36,"rgba(57,45,50,.31)");
+    shadow.addColorStop(0,"rgba(34,32,31,.65)");
+    shadow.addColorStop(.36,"rgba(42,39,36,.36)");
     shadow.addColorStop(1,"rgba(60,48,53,0)");
     c.fillStyle=shadow;
     c.fillRect(0,0,w,h);

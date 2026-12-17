@@ -1,5 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js";
+import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
+import {makeWorkArm} from "./hands3d.js?v=5";
 
 const palette = new Map();
 const boxes = new Map();
@@ -168,13 +169,20 @@ export function makeRoom(parent, zone, layout) {
   const width=maxX-minX;
   const depth=maxZ-minZ;
   skyline(group(room,centerX,0,minZ+9.8),zone);
+  const westStreet=group(room,minX+9.8,0,maxZ-9);
+  westStreet.rotation.y=Math.PI/2;
+  skyline(westStreet,(zone+1)%yards.length);
   box(room,centerX,-.14,centerZ,width,.27,depth,"#7f8172",false);
-  const paving=pavingTexture(zone).clone();
-  paving.wrapS=paving.wrapT=THREE.RepeatWrapping;
-  paving.repeat.set(width/13.6,depth/14.2);
-  paving.needsUpdate=true;
-  const floor=mesh(room,new THREE.PlaneGeometry(width,depth),
-    new THREE.MeshStandardMaterial({map:paving,roughness:.91}),centerX,.004,centerZ,false);
+  const repeatForYard=source=>{
+    const map=source.clone();
+    map.wrapS=map.wrapT=THREE.RepeatWrapping;
+    map.repeat.set(width/13.6,depth/14.2);
+    map.needsUpdate=true;
+    return map;
+  };
+  const floorSurface=new THREE.MeshStandardMaterial({map:repeatForYard(pavingTexture(zone)),
+    bumpMap:repeatForYard(pavingRelief()),bumpScale:.013,roughness:.89});
+  const floor=mesh(room,new THREE.PlaneGeometry(width,depth),floorSurface,centerX,.004,centerZ,false);
   floor.rotation.x=-Math.PI/2;
   floorDrain(room,4.92,3.51);
   floorDrain(room,-5.36,-1.1);
@@ -369,25 +377,37 @@ function dividedTray(parent,slots) {
 export function makeHands(parent) {
   const root=group(parent,0,-.255,-.56);
   const arms=[-1,1].map(side=>{
-    const limb=group(root,side*.27,-.035,.07);
-    const cuff=ball(limb,0,-.048,.092,.074,.073,.164,"#64886d");
-    cuff.rotation.x=-.26;
-    const glove=ball(limb,-side*.013,.015,-.018,.061,.047,.09,"#e7d7aa");
-    glove.rotation.y=side*.09;
-    for (let finger=0;finger<4;finger++) {
-      ball(limb,side*(finger*.025-.052),.012,-.082+Math.abs(finger-1.5)*.008,
-        .014,.029,.032,"#e7d7aa");
-    }
-    ball(limb,-side*.058,.034,-.033,.027,.023,.046,"#f1dfb0");
-    return limb;
+    const arm=makeWorkArm(side);
+    arm.root.position.set(side*.22,-.035,.07);
+    root.add(arm.root);
+    return arm;
   });
   const held=group(root,0,.028,-.045);
-  const nozzle=group(arms[1],-.028,.045,-.11);
+  const nozzle=group(arms[1].wrist,-.012,.039,-.089);
   const barrel=tube(nozzle,0,0,-.046,.024,.035,.17,"#5b8078");
   barrel.rotation.x=Math.PI/2;
   const tip=tube(nozzle,0,0,-.127,.031,.027,.028,"#a5c9be");
   tip.rotation.x=Math.PI/2;
-  box(nozzle,0,-.049,.031,.035,.104,.042,"#39594f",false);
+  const grip=bevel(nozzle,0,-.039,.022,.032,.092,.040,"#243e3a",.008,false);
+  grip.rotation.x=-.23;
+  const collar=tube(nozzle,0,0,-.102,.032,.032,.024,surface("#647e79",.41,.42),16);
+  collar.rotation.x=Math.PI/2;
+  const outlet=tube(nozzle,0,0,-.146,.014,.016,.017,"#243d3a",16);
+  outlet.rotation.x=Math.PI/2;
+  const hosePath=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(.003,-.079,.036),new THREE.Vector3(.008,-.106,.062),
+    new THREE.Vector3(.038,-.125,.126),new THREE.Vector3(.068,-.138,.259),
+  ]);
+  mesh(nozzle,new THREE.TubeGeometry(hosePath,12,.0056,7,false),"#323838",0,0,0,false);
+  const spray=group(nozzle,0,0,-.157);
+  for (const side of [-1,0,1]) {
+    const path=new THREE.CatmullRomCurve3([new THREE.Vector3(0,0,0),new THREE.Vector3(side*.007,.009,-.18),
+      new THREE.Vector3(side*.018,-.006,-.34),new THREE.Vector3(side*.048,-.054,-.51)]);
+    const water=new THREE.MeshBasicMaterial({color:side===0 ? "#e0f4f2" : "#a3dedc",
+      transparent:true,opacity:side===0 ? .51 : .26,depthWrite:false,toneMapped:false});
+    mesh(spray,new THREE.TubeGeometry(path,12,side===0 ? .0028 : .0015,5,false),water,0,0,0,false);
+  }
+  spray.visible=false;
   nozzle.visible=false;
   const items=Object.fromEntries(Object.keys(binSpots).map(type=>{
     const item=makeDrop(held,type);
@@ -403,5 +423,5 @@ export function makeHands(parent) {
   const basketContents=group(basket,0,.035,0);
   const trays={2:dividedTray(held,2),3:dividedTray(held,3)};
   root.traverse(part=>{ part.castShadow=false; });
-  return {root,arms,items,basket,basketContents,trays,nozzle};
+  return {root,arms,held,items,basket,basketContents,trays,nozzle,spray};
 }

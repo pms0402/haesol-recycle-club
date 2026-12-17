@@ -1,10 +1,11 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=4";
-import {makePileField} from "./piles3d.js?v=4";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=5";
+import {makePileField} from "./piles3d.js?v=5";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
-import {reflectionMap,visualAssets} from "./visuals3d.js";
+import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
+import {poseWorkHand} from "./hands3d.js?v=5";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
-import {showWaste} from "./waste3d.js";
+import {showWaste} from "./waste3d.js?v=5";
 
 const eyeHeight=1.72;
 const walkSpeed=.00284;
@@ -39,14 +40,14 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   renderer.toneMappingExposure=.94;
 
   const scene=new THREE.Scene();
-  scene.background=new THREE.Color("#becbd3");
+  scene.background=yardSky();
   const fieldDistance=software ? 13 : 19;
-  scene.fog=new THREE.Fog("#becbd3",9,fieldDistance+6);
-  scene.add(new THREE.HemisphereLight("#edf2f6","#a6a39d",1.06));
+  scene.fog=new THREE.Fog("#b9c5c7",10,fieldDistance+7);
+  scene.add(new THREE.HemisphereLight("#dfebf3","#a29b8c",.93));
   const reflection=reflectionMap(renderer);
   scene.environment=reflection.texture;
-  scene.environmentIntensity=.45;
-  const sun=new THREE.DirectionalLight("#fff4e8",2.75);
+  scene.environmentIntensity=.51;
+  const sun=new THREE.DirectionalLight("#fff1dd",2.54);
   sun.position.set(-4.65,9.3,5.8);
   sun.target.position.set(.58,.30,-1.70);
   sun.castShadow=true;
@@ -99,7 +100,6 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   });
   let pickupBurst;
   for (const prop of Object.values(props)) {
-    prop.stamp="";
     prop.drop=new THREE.Group();
     prop.form=new THREE.Group();
     prop.drop.add(prop.form);
@@ -112,10 +112,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   const hands=makeHands(handsScene);
   let basketPieces;
   handsScene.environment=reflection.texture;
-  handsScene.environmentIntensity=.46;
-  handsScene.add(new THREE.HemisphereLight("#edf2f6","#a6a39d",1.53));
-  const handsLight=new THREE.DirectionalLight("#fff4e8",1.3);
-  handsLight.position.set(-1,1,1);
+  handsScene.environmentIntensity=.35;
+  handsScene.add(new THREE.HemisphereLight("#e5eef5","#a79183",1.28));
+  const handsLight=new THREE.DirectionalLight("#fff1e3",1.42);
+  handsLight.position.set(-1.35,2.0,-.55);
   handsScene.add(handsLight);
 
   const camera=new THREE.PerspectiveCamera(56,1,.045,65);
@@ -133,6 +133,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let yaw=spawn.yaw;
   let pitch=spawn.pitch;
   let bob=0;
+  let gait=0;
+  let runWeight=0;
+  let lookSwayX=0;
+  let lookSwayY=0;
   let focus;
   let state;
   let room;
@@ -157,6 +161,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let requesting=false;
   const mouseAvailable=()=>matchMedia("(any-pointer: fine)").matches;
   let actionAt=-1000;
+  let releasedAction;
   let input;
   let gesture;
   let paused=false;
@@ -385,7 +390,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         destination=undefined;
       }
     }
-    if (walked>.001) bob+=walked*4.8;
+    if (walked>.001) bob+=walked*(sprinting() ? 2.3 : 3.04);
     return walked>.001;
   }
 
@@ -436,30 +441,87 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const loaded=Object.keys(state.load).filter(type=>state.load[type]>0);
     const held=state.activeLoad;
     const divided=state.slots>1 && loaded.length>0 && loaded.length<=state.slots;
+    const reduced=reducedMotion.matches;
+    const bulk=Boolean(held && state.load[held]>1);
     const freeMovement=moving && !held && !gesture;
-    const stride=reducedMotion.matches || !freeMovement ? 0 : Math.sin(bob);
-    const swing=reducedMotion.matches || !moving ? 0 : Math.sin(bob)*.01;
-    const workBump=Math.max(0,1-(now-actionAt)/285);
-    const jab=reducedMotion.matches ? 0 : Math.sin(workBump*Math.PI)*.08;
-    const amount=gesture?.fraction ?? 0;
-    const vertical=gesture?.axis==="up" ? amount*.16 : gesture?.axis==="down" ? -.145*amount : 0;
-    const horizontal=gesture?.axis==="left" ? -.15*amount : gesture?.axis==="right" ? .15*amount : 0;
-    const resting=divided ? -.283 : held || gesture ? -.245 : freeMovement ? (running ? -.177 : -.211) : -.322;
-    hands.root.position.y=mix(hands.root.position.y,resting+swing*.7+jab*.34+vertical,alpha);
-    hands.root.position.x=mix(hands.root.position.x,swing+horizontal,alpha);
-    hands.root.position.z=mix(hands.root.position.z,-.56-jab-(gesture ? .095 : 0),alpha);
-    for (const [i,arm] of hands.arms.entries()) {
+    gait=mix(gait,freeMovement ? 1 : 0,reduced ? 1 : alpha*.72);
+    runWeight=mix(runWeight,running && freeMovement ? 1 : 0,reduced ? 1 : alpha*.62);
+    lookSwayX=mix(lookSwayX,0,alpha*.28);
+    lookSwayY=mix(lookSwayY,0,alpha*.28);
+
+    const stride=reduced ? 0 : Math.sin(bob)*gait;
+    const displacement=reduced ? 0 : Math.sin(bob*2)*gait;
+    const action=gesture?.kind;
+    const effect=gesture?.effect;
+    const amount=THREE.MathUtils.smoothstep(gesture?.fraction ?? 0,0,1);
+    const pulse=clamp((now-actionAt)/390,0,1);
+    const settle=reduced ? 0 : Math.sin(pulse*Math.PI)*Math.exp(-pulse*1.35);
+    const carrySway=moving && !reduced ? Math.sin(bob)*.012 : 0;
+    const wash=action==="wash";
+    const press=effect==="press";
+    const lift=action==="pickup" || gesture?.axis==="up";
+    const lower=action==="drop" || press;
+    const turn=effect==="twist";
+    const swipe=gesture?.axis==="scrub" ? (gesture.sweep ?? 0)*.068 :
+      gesture?.axis==="right" ? amount*.128 : gesture?.axis==="left" ? -amount*.061 : 0;
+    const vertical=lift ? amount*.112 : lower ? -amount*.099 : 0;
+    const resting=divided ? -.283 : held ? -.245 :
+      action ? -.225 : mix(-.351,mix(-.197,-.164,runWeight),gait);
+    hands.root.position.y=mix(hands.root.position.y,resting+vertical+displacement*.012+settle*.017+lookSwayY,alpha);
+    hands.root.position.x=mix(hands.root.position.x,stride*.013+swipe+lookSwayX,alpha);
+    hands.root.position.z=mix(hands.root.position.z,-.59-(action ? .085 : 0)-settle*.023,alpha);
+    hands.held.position.y=mix(hands.held.position.y,.028-carrySway*.65-(releasedAction==="pickup" ? settle*.047 : 0),alpha);
+    hands.held.rotation.x=mix(hands.held.rotation.x,carrySway*4+settle*.14,alpha);
+    hands.held.rotation.z=mix(hands.held.rotation.z,carrySway*3,alpha);
+
+    for (const [i,rig] of hands.arms.entries()) {
+      const {root:arm}=rig;
       const side=i===0 ? -1 : 1;
       const stroke=side*stride;
-      const separation=held || gesture ? .19 : freeMovement ? .235 : .28;
-      arm.position.x=mix(arm.position.x,side*separation*clamp(handsCamera.aspect,.44,1),alpha);
-      arm.position.y=mix(arm.position.y,-.035+stroke*(running ? .057 : .034),alpha);
-      arm.position.z=mix(arm.position.z,.07-stroke*(running ? .063 : .032),alpha);
-      arm.rotation.x=mix(arm.rotation.x,stroke*(running ? .27 : .15),alpha);
-      arm.rotation.y=mix(arm.rotation.y,held ? -side*.32 : 0,alpha);
+      const recovery=reduced ? 0 : side*Math.cos(bob)*gait;
+      const carrying=Boolean(held);
+      const working=Boolean(action);
+      const support=wash && i===0;
+      const operating=wash && i===1;
+      const twoHands=press || action==="drop" || bulk || divided;
+      const separation=twoHands ? .185 : wash ? (operating ? .112 : .135) :
+        carrying || working ? (i===1 ? .118 : .204) : mix(.258,.222,gait);
+      const aspect=clamp(handsCamera.aspect,.37,1);
+      const workingY=support ? -.039 : working && i===1 ? .014 : 0;
+      const workingZ=working && !twoHands && i===1 ? -.042 : 0;
+      arm.position.x=mix(arm.position.x,(side*separation+recovery*.012)*aspect,alpha);
+      arm.position.y=mix(arm.position.y,-.031+workingY+stroke*mix(.032,.053,runWeight),alpha);
+      arm.position.z=mix(arm.position.z,.056+workingZ-stroke*mix(.047,.062,runWeight),alpha);
+      arm.rotation.x=mix(arm.rotation.x,-.06+stroke*mix(.19,.32,runWeight)
+        +(lift ? amount*.21 : lower ? -amount*.20 : 0),alpha);
+      const inward=twoHands ? .51 : working || carrying ? .41 : mix(.28,.48,runWeight);
+      arm.rotation.y=mix(arm.rotation.y,side*inward+recovery*.081,alpha);
+      arm.rotation.z=mix(arm.rotation.z,side*(.11+runWeight*.11)+stroke*.092,alpha);
+
+      let curl=mix(.10,.59,runWeight)+stroke*.10;
+      if (carrying) curl=twoHands ? .56 : .38;
+      if (action==="pickup") curl=.01+amount*.68;
+      else if (action==="drop") curl=.61-amount*.56;
+      else if (press) curl=.10+amount*.22;
+      else if (wash) curl=operating ? .81 : .38;
+      else if (working) curl=i===1 ? .30+amount*.55 : .28+amount*.24;
+
+      poseWorkHand(rig,side,{
+        curl,
+        spread:working ? (press || action==="pickup" ? 1.11-amount*.46 : .28) : mix(.91,.19,runWeight),
+        brace:carrying || working ? (press ? .24 : action==="pickup" ? amount*.72 : .73) : runWeight*.6,
+        wristPitch:(operating ? -.05 : working ? .23 : mix(.30,.13,runWeight))
+          +recovery*.13+settle*.10-(lower ? .15*amount : 0),
+        wristYaw:turn && i===1 ? -amount*.42 : -swipe*.72,
+        wristRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
+      },alpha);
     }
-    const bulk=Boolean(held && state.load[held]>1);
-    hands.nozzle.visible=gesture?.kind==="wash";
+    hands.nozzle.visible=wash;
+    hands.spray.visible=wash && (gesture.fraction>0 || gesture.sweep!==0);
+    if (hands.spray.visible) {
+      hands.spray.scale.z=reduced ? .92 : .89+Math.sin(now*.048)*.11;
+      hands.spray.rotation.z=reduced ? 0 : Math.sin(now*.032)*.09;
+    }
     hands.basket.visible=bulk && !divided;
     if (hands.basket.visible && state.cargo[held]!==basketPieces) {
       basketPieces=state.cargo[held];
@@ -531,7 +593,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       shopNear=near;
       onRange(near);
     }
-    const headBob=!reducedMotion.matches && moving ? Math.cos(bob)*(running ? .028 : .016) : 0;
+    const headBob=!reducedMotion.matches && moving ? Math.cos(bob*2)*(running ? .018 : .009) : 0;
     direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
     camera.position.set(position.x,eyeHeight+headBob,position.z);
     camera.lookAt(camera.position.x+direction.x,camera.position.y+direction.y,camera.position.z+direction.z);
@@ -579,6 +641,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       position.set(spawn.x,0,spawn.z);
       yaw=spawn.yaw;
       pitch=spawn.pitch;
+      bob=gait=runWeight=lookSwayX=lookSwayY=0;
       path=[];
       destination=undefined;
       scanTarget=undefined;
@@ -591,9 +654,6 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     }
 
     for (const [type,prop] of Object.entries(props)) {
-      const job=next.jobs[type];
-      const stamp=[job.revision,job.left,job.ready].join("/");
-      if (prop.stamp && prop.stamp!==stamp && !changeYard) actionAt=now;
       const drop=next.manualDrop;
       if (!reducedMotion.matches && !changeYard && drop?.type===type && state.manualDrop!==drop) {
         displayCargo(prop.form,drop.pieces,.58,.38,4);
@@ -601,7 +661,6 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         prop.drop.visible=true;
         prop.dropStart=now;
       }
-      prop.stamp=stamp;
     }
     if (!reducedMotion.matches && !changeYard && next.manualPickup && next.manualPickup!==state.manualPickup) {
       pickupBurst={...next.manualPickup,start:now};
@@ -618,6 +677,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   }
 
   function look(dx,dy) {
+    if (!reducedMotion.matches) {
+      lookSwayX=clamp(lookSwayX-dx*.00042,-.034,.034);
+      lookSwayY=clamp(lookSwayY+dy*.00029,-.022,.022);
+    }
     if (paused) return;
     yaw+=dx*.00345;
     pitch=clamp(pitch-dy*.00345,-1.40,1.26);
@@ -847,9 +910,13 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       schedule(80);
     },
     isNearShop:()=>shopNear,
-    setGesture(value) {
+    setGesture(value,completed=false) {
+      if (completed && gesture) {
+        releasedAction=gesture.kind;
+        actionAt=performance.now();
+      }
       gesture=value;
-      schedule(190);
+      schedule(completed ? 400 : 190);
     },
     getNearby:()=>focus?.reachable ? focus : undefined,
     getFocus:()=>focus,

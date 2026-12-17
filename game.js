@@ -1,11 +1,11 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=4";
+import {createStage} from "./stage3d.js?v=5";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=4";
+import {binSpots} from "./models3d.js?v=5";
 import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
 
 const $ = (id) => document.getElementById(id);
@@ -796,7 +796,7 @@ function startGrip() {
 
 function showGrip() {
   stage.setGesture({type:grip.type,sampleId:grip.sampleId,kind:grip.step.kind,axis:grip.step.axis,effect:grip.step.effect,
-    fraction:grip.fraction,value:(grip.step.length ?? 1)*grip.fraction});
+    fraction:grip.fraction,sweep:(grip.sweep ?? 0)/grip.reach,value:(grip.step.length ?? 1)*grip.fraction});
   updateAim();
 }
 
@@ -809,6 +809,7 @@ function moveGrip(dx,dy) {
     const direction=Math.sign(dx);
     if (grip.direction && direction!==grip.direction && grip.travel>18) grip.reversed=true;
     grip.direction=direction;
+    grip.sweep=Math.max(-grip.reach,Math.min(grip.reach,(grip.sweep ?? 0)+dx*2.6));
     distance=Math.abs(dx);
   }
   grip.travel=Math.max(0,Math.min(grip.reach+4,grip.travel+distance));
@@ -826,7 +827,7 @@ function endGrip(cancel=false) {
   if (!grip) return;
   const {type,sampleId,step,base,fraction}=grip;
   grip=undefined;
-  stage.setGesture(undefined);
+  stage.setGesture(undefined,!cancel && fraction>base);
   updateAim();
   if (cancel || fraction===base) return;
   if (step.kind==="work") {

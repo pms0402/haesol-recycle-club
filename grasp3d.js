@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {gripWorkHand,reachWorkSleeve} from "./hands3d.js?v=10";
+import {gripWorkHand} from "./hands3d.js?v=11";
 import {pressShape,wasteById} from "./waste.js";
 import {poseWaste,showWaste,wasteProgress} from "./waste3d.js?v=7";
 
@@ -14,7 +14,7 @@ const turn=new THREE.Quaternion();
 const roundForms=new Set(["water","family","soda","juice","flat","sauce","cup","bowl",
   "can","tin","ribbed","dented","roll"]);
 
-export function viewPose(camera,x,y,z,rotation,scale,depthLimit=.94) {
+export function viewPose(camera,x,y,z,rotation,scale,depthLimit=.70) {
   inverse.copy(camera.quaternion).invert();
   const position=V(x,y,z).sub(camera.position).applyQuaternion(inverse);
   // Preserve the projection of floor items near the outer edge of pickup reach.
@@ -98,7 +98,7 @@ export function createGraspDisplay(scene,hands) {
     return {point,info,w,h,d,progress,pose};
   }
 
-  function touch(target,{style,reach=1,close=1,aspect=1}) {
+  function touch(target,{style,reach=1,close=1}) {
     const {pose,info,w,h,d,progress}=target;
     const front=pose.position.clone().negate().applyQuaternion(inverse.copy(pose.rotation).invert());
     front.y=0;
@@ -116,7 +116,10 @@ export function createGraspDisplay(scene,hands) {
       if (!twoHands && side<0) continue;
       const manipulating=part && side>0;
       const pinching=manipulating || tiny;
-      const normal=flat || pinching ? Y : sideNormal(cameraRight,side);
+      const round=roundForms.has(info.form);
+      const normal=flat || pinching ? Y : round ?
+        cameraRight.clone().multiplyScalar(side*.88).addScaledVector(front,.47).normalize() :
+        sideNormal(cameraRight,side);
       const toward=manipulating ? away.clone().multiplyScalar(.58).addScaledVector(cameraRight,-.81) : away;
       if (manipulating && progress.effect==="twist") toward.applyAxisAngle(normal,progress.turn*.48);
       const {forward,right,orientation}=frameFor(normal,toward);
@@ -144,9 +147,9 @@ export function createGraspDisplay(scene,hands) {
           .addScaledVector(normal,.005));
         thumb=tip.clone().addScaledVector(right,-side*.012).addScaledVector(normal,-.004);
       } else {
-        const half=extent(normal,w,d);
-        const depth=extent(forward,w,d);
-        const cylinder=roundForms.has(info.form);
+        const half=round ? Math.hypot(normal.x*w,normal.z*d)/2 : extent(normal,w,d);
+        const depth=round ? Math.hypot(forward.x*w,forward.z*d)/2 : extent(forward,w,d);
+        const cylinder=round;
         const cornerHold=!cylinder && !handle && twoHands;
         const center=V(0,h*(handle ? .89 : cornerHold ? .76 : .51),0);
         const offset=clamp(depth*.5,.012,.04);
@@ -169,48 +172,44 @@ export function createGraspDisplay(scene,hands) {
       const retreat=(1-close)*.022;
       anchor.addScaledVector(normal,retreat);
       const open=target=>target.clone().addScaledVector(normal,(1-close)*.038);
-      const elbow=V(side*.285*Math.min(aspect,1),-.455,-.15).sub(hands.root.position);
       const position=anchor.clone().applyQuaternion(pose.rotation).add(pose.position).sub(hands.root.position);
       arm.root.position.lerp(position,reach);
       arm.root.quaternion.slerp(pose.rotation.clone().multiply(orientation),reach);
       gripWorkHand(arm,contacts.map(t=>inHand(open(t),anchor,orientation)),inHand(open(thumb),anchor,orientation),
         flat ? .12 : pinching ? .55 : .48,reach,pinching);
-      reachWorkSleeve(arm,elbow,reach);
     }
   }
 
   function captureHands() {
-    return hands.arms.map(({root,wrist,fingers,thumb,sleeve,cloth,clothDirection})=>({
+    return hands.arms.map(({root,wrist,fingers,thumb})=>({
       position:root.position.clone().add(hands.root.position),
       rotation:root.quaternion.clone(),
-      joints:[wrist,sleeve,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints]
+      joints:[wrist,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints]
         .map(joint=>joint.quaternion.clone()),
-      sleeveLength:cloth.scale.z,
-      sleeveDirection:clothDirection.clone(),
     }));
   }
 
   function shiftHands(from,amount) {
-    hands.arms.forEach(({root,wrist,fingers,thumb,sleeve,cloth,clothDirection},index)=>{
+    hands.arms.forEach((arm,index)=>{
+      const {root,wrist,fingers,thumb}=arm;
+      arm.contact=undefined;
       const start=from[index];
       root.position.lerp(start.position.clone().sub(hands.root.position),1-amount);
       root.quaternion.slerp(start.rotation,1-amount);
-      const joints=[wrist,sleeve,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints];
+      const joints=[wrist,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints];
       joints.forEach((joint,i)=>joint.quaternion.slerp(start.joints[i],1-amount));
-      cloth.scale.z=THREE.MathUtils.lerp(start.sleeveLength,cloth.scale.z,amount);
-      clothDirection.lerp(start.sleeveDirection,1-amount).normalize();
     });
   }
 
-  function holdCarrier(root,w,d,aspect) {
+  function holdCarrier(root,w,d) {
     root.updateWorldMatrix(true,false);
     const pose={position:root.getWorldPosition(V()),rotation:root.getWorldQuaternion(new THREE.Quaternion())};
-    touch({pose,info:{},w,h:.088,d,progress:{}},{style:"handle",aspect});
+    touch({pose,info:{},w,h:.088,d,progress:{}},{style:"handle"});
   }
 
   return {item,show,touch,holdCarrier,captureHands,shiftHands};
 }
 
 export function reachProgress(age,reduced) {
-  return reduced ? 1 : smooth(age,18,175);
+  return reduced ? 1 : smooth(age,18,225);
 }

@@ -1,10 +1,10 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=10";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=11";
 import {makePileField} from "./piles3d.js?v=7";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
-import {gripNozzle,poseWorkHand,restWorkSleeve,shapeWorkSleeve} from "./hands3d.js?v=10";
-import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=10";
+import {articulateWorkArm,gripNozzle,poseWorkHand} from "./hands3d.js?v=11";
+import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=11";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js?v=7";
 
@@ -482,7 +482,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         const reach=reachProgress(elapsed,reducedMotion.matches);
         const progress=mix(sequence.amount,motion.fraction,alpha);
         sequence.amount=progress;
-        const closing=smooth(elapsed,78,181);
+        const closing=smooth(elapsed,102,230);
         const grip=atBin || reducedMotion.matches ? 1 : closing;
         const isPickup=kind==="pickup";
         const isPress=effect==="press";
@@ -537,7 +537,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         if (!released) sequence.lastPose=pose;
         const target=grasp.show(point,atBin ? {prepared:true} : prep,workPose,pose);
         const style=sequence.pickup || atBin || !work ? "side" : isPress ? "press" : "part";
-        grasp.touch(target,{style,reach:lock,close,aspect});
+        grasp.touch(target,{style,reach:lock,close});
         if (sequence.pickup && sequence.workHands && done<.31) {
           grasp.shiftHands(sequence.workHands,smooth(done,0,.31));
         }
@@ -549,7 +549,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     if (held && state.load[held]===1 && state.slots===1) {
       const point=layout.points[state.cargo[held][0]];
       const target=grasp.show(point,{prepared:true},undefined,carryGripPose(point,carrySway,aspect));
-      if (!gesture || gesture.kind==="drop") grasp.touch(target,{style:"side",aspect});
+      if (!gesture || gesture.kind==="drop") grasp.touch(target,{style:"side"});
       return true;
     }
     return false;
@@ -634,7 +634,6 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         wristYaw:turn && i===1 ? -amount*.42 : -swipe*.72,
         wristRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
       },alpha);
-      restWorkSleeve(rig,side,alpha);
       if (operating) gripNozzle(rig,alpha);
     }
     hands.nozzle.visible=wash;
@@ -646,7 +645,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const holdingPiece=drawObjectGrip(now,alpha,carrySway);
     hands.basket.visible=bulk && !divided && !holdingPiece;
     if (hands.basket.visible && (!gesture || action==="drop")) {
-      grasp.holdCarrier(hands.basket,.482,.25,handsCamera.aspect);
+      grasp.holdCarrier(hands.basket,.482,.25);
     }
     if (hands.basket.visible && state.cargo[held]!==basketPieces) {
       basketPieces=state.cargo[held];
@@ -655,14 +654,16 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     for (const [slots,view] of Object.entries(hands.trays)) {
       view.tray.visible=!holdingPiece && divided && Number(slots)===state.slots;
       if (!view.tray.visible) continue;
-      if (!gesture || action==="drop") grasp.holdCarrier(view.tray,view.width+.072,view.depth,handsCamera.aspect);
+      if (!gesture || action==="drop") grasp.holdCarrier(view.tray,view.width+.072,view.depth);
       for (const [type,cargo] of Object.entries(view.cargo)) {
         const index=loaded.indexOf(type);
         cargo.visible=index!==-1;
         if (cargo.visible) cargo.position.x=view.slotX(index);
       }
     }
-    for (const arm of hands.arms) shapeWorkSleeve(arm);
+    for (const [index,arm] of hands.arms.entries()) {
+      articulateWorkArm(arm,hands.root.position,index===0 ? -1 : 1,handsCamera.aspect);
+    }
   }
 
   function showPackedWaste(group,point,maxSize) {

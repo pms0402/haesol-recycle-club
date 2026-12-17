@@ -4,7 +4,7 @@ import {makePileField} from "./piles3d.js?v=7";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
 import {gripNozzle,poseWorkHand,restWorkSleeve} from "./hands3d.js?v=7";
-import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=7";
+import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=8";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js?v=7";
 

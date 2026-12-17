@@ -147,19 +147,23 @@ export function createGraspDisplay(scene,hands) {
         const half=extent(normal,w,d);
         const depth=extent(forward,w,d);
         const cylinder=roundForms.has(info.form);
-        const center=V(0,h*(handle ? .89 : .51),0);
+        const cornerHold=!cylinder && !handle && twoHands;
+        const center=V(0,h*(handle ? .89 : cornerHold ? .76 : .51),0);
         const offset=clamp(depth*.5,.012,.04);
-        anchor=center.clone().addScaledVector(normal,half+.022).addScaledVector(forward,-.056+offset*.15);
+        const wristAt=cornerHold ? -depth-.008 : -.056+offset*.15;
+        const fingersAt=cornerHold ? wristAt+.094 : Math.min(depth*.66,handle ? .025 : .042);
+        anchor=center.clone().addScaledVector(normal,half+.025).addScaledVector(forward,wristAt);
         contacts=arm.fingers.map(({anchor:finger},fingerIndex)=>{
           const edge=cylinder ? wrapAround(normal,forward,half,depth,.58+fingerIndex*.075) :
-            normal.clone().multiplyScalar(half+.007).addScaledVector(forward,Math.min(depth*.66,handle ? .025 : .042));
+            normal.clone().multiplyScalar(half+.007).addScaledVector(forward,fingersAt);
           edge.add(center);
           edge.y=clamp(edge.y+right.y*finger.position.x*.99,.008,Math.max(.008,h-.006));
           return edge;
         });
-        thumb=center.clone().addScaledVector(normal,half+.005)
-          .addScaledVector(forward,-Math.min(.026,depth*.56))
+        thumb=center.clone().addScaledVector(normal,half+(cornerHold ? -.006 : .005))
+          .addScaledVector(forward,cornerHold ? wristAt+.035 : -Math.min(.026,depth*.56))
           .addScaledVector(right,-side*Math.min(.035,h*.24));
+        if (cornerHold) thumb.y=Math.max(thumb.y,h+.004);
       }
 
       const retreat=(1-close)*.022;

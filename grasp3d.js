@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {gripWorkHand} from "./hands3d.js?v=11";
+import {gripWorkHand} from "./hands3d.js?v=12";
 import {pressShape,wasteById} from "./waste.js";
 import {poseWaste,showWaste,wasteProgress} from "./waste3d.js?v=7";
 

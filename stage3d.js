@@ -1,10 +1,10 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=11";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=12";
 import {makePileField} from "./piles3d.js?v=7";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
-import {articulateWorkArm,gripNozzle,poseWorkHand} from "./hands3d.js?v=11";
-import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=11";
+import {articulateWorkArm,gripNozzle,poseWorkHand} from "./hands3d.js?v=12";
+import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=12";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js?v=7";
 
@@ -632,7 +632,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         wristPitch:(operating ? -.05 : working ? .23 : mix(.30,.13,runWeight))
           +recovery*.13+settle*.10-(lower ? .15*amount : 0),
         wristYaw:turn && i===1 ? -amount*.42 : -swipe*.72,
-        wristRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
+        palmRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
       },alpha);
       if (operating) gripNozzle(rig,alpha);
     }

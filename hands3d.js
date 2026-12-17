@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {forearmLength,solveArm,upperArmLength} from "./arm-ik.js?v=11";
+import {forearmLength,makeArmPose,orientArm,solveArm,upperArmLength} from "./arm-ik.js?v=12";
 import {handSurface} from "./hand-skin.js?v=9";
 import {randomFrom,texture} from "./visuals3d.js?v=5";
 
@@ -86,6 +86,7 @@ function loft(stations,material) {
 function digit(palm,side,skeleton,{x,y,z,length,width,depth,splay,restYaw=0}) {
   const anchor=new THREE.Group();
   anchor.position.set(side*x,y,z);
+  anchor.rotation.order="YXZ";
   anchor.rotation.y=side*restYaw;
   palm.add(anchor);
   const index=skeleton.length;
@@ -116,14 +117,15 @@ export function makeWorkArm(side) {
   root.add(wrist);
 
   const sleeve=new THREE.Group();
-  sleeve.position.copy(wrist.position);
+  sleeve.position.z=forearmLength;
+  sleeve.rotation.y=Math.PI;
   sleeve.add(loft([
     [forearmLength+.01,0,0,.054,.050],[.22,0,0,.052,.047],[.134,0,0,.047,.042],
     [.064,0,0,.043,.037],[.024,0,0,.039,.034],[.004,0,0,.038,.032],
   ],mat.sleeve));
   sleeve.add(loft([
-    [.033,0,0,.043,.035],[.026,0,0,.046,.037],[.012,0,0,.044,.037],
-    [.001,0,0,.043,.036],[-.011,0,0,.039,.032],
+    [.033,0,0,.043,.035],[.026,0,0,.046,.037],[.012,0,0,.046,.039],
+    [.001,0,0,.046,.040],[-.009,0,0,.044,.038],
   ],mat.cuff));
   sleeve.add(loft([
     [.026,0,0,.046,.037],[.024,0,0,.0465,.0375],[.022,0,0,.045,.037],
@@ -134,8 +136,17 @@ export function makeWorkArm(side) {
     [.064,0,0,.059,.052],[.004,0,0,.053,.049],[-.011,0,0,.049,.046],
   ],mat.sleeve);
   const elbowCap=new THREE.Mesh(new THREE.SphereGeometry(1,16,10),mat.sleeve);
-  elbowCap.scale.set(.054,.050,.053);
-  root.add(sleeve,upper,elbowCap);
+  elbowCap.scale.set(.051,.048,.051);
+  const shoulderJoint=new THREE.Group();
+  const elbowHinge=new THREE.Group();
+  const forearmRoll=new THREE.Group();
+  upper.position.z=upperArmLength;
+  upper.rotation.y=Math.PI;
+  elbowHinge.position.z=upperArmLength;
+  shoulderJoint.add(upper,elbowHinge);
+  elbowHinge.add(elbowCap,forearmRoll);
+  forearmRoll.add(sleeve);
+  root.add(shoulderJoint);
 
   const skeleton=[root,wrist];
   const fingers=[
@@ -151,62 +162,53 @@ export function makeWorkArm(side) {
   root.add(skin);
   root.updateMatrixWorld(true);
   skin.bind(new THREE.Skeleton(skeleton),root.matrixWorld);
-  return {root,wrist,palm,fingers,thumb,sleeve,upper,elbowCap,skin,
-    shoulder:new THREE.Vector3(),elbow:new THREE.Vector3(),handJoint:new THREE.Vector3()};
+  return {root,wrist,palm,fingers,thumb,sleeve,shoulderJoint,elbowHinge,forearmRoll,skin,
+    shoulder:new THREE.Vector3(),elbow:new THREE.Vector3(),handJoint:new THREE.Vector3(),armPose:makeArmPose()};
 }
 
 const linkAxis=new THREE.Vector3(0,0,1);
 const digitToTarget=new THREE.Vector3();
 const targetWrist=new THREE.Vector3();
 const elbowPole=new THREE.Vector3();
-const axis=new THREE.Vector3();
-const localElbow=new THREE.Vector3();
-const localShoulder=new THREE.Vector3();
-const wristBack=new THREE.Vector3();
 const reachAxis=new THREE.Vector3();
 const preferredBend=new THREE.Vector3();
 const handShift=new THREE.Vector3();
 const digitCorrection=new THREE.Quaternion();
 const wantedWrist=new THREE.Quaternion();
 const inverseArm=new THREE.Quaternion();
-const wristCorrection=new THREE.Quaternion();
+const palmTarget=new THREE.Quaternion();
 const limit=THREE.MathUtils.clamp;
 
 export function articulateWorkArm(arm,body,side,aspect) {
-  const {root,wrist,sleeve,upper,elbowCap,shoulder,elbow,handJoint}=arm;
+  const {root,wrist,shoulderJoint,elbowHinge,forearmRoll,shoulder,elbow,handJoint,armPose}=arm;
   shoulder.set(side*.255*Math.min(aspect,1),-.275,-.245).sub(body);
   targetWrist.copy(wrist.position).applyQuaternion(root.quaternion).add(root.position);
-  reachAxis.subVectors(targetWrist,shoulder).normalize();
+  reachAxis.subVectors(targetWrist,shoulder);
+  const shoulderReach=THREE.MathUtils.smoothstep(reachAxis.length(),.39,.67);
+  shoulder.addScaledVector(reachAxis.normalize(),shoulderReach*.052);
   elbowPole.set(side*.70,-.55,.12).normalize();
   if (arm.contact) {
     preferredBend.copy(linkAxis).applyQuaternion(wrist.quaternion).applyQuaternion(root.quaternion);
     preferredBend.addScaledVector(reachAxis,-preferredBend.dot(reachAxis)).normalize();
     elbowPole.addScaledVector(reachAxis,-elbowPole.dot(reachAxis)).normalize();
-    if (elbowPole.dot(preferredBend)>-.55) elbowPole.lerp(preferredBend,.55);
+    const guide=THREE.MathUtils.smoothstep(elbowPole.dot(preferredBend),-.80,-.29);
+    elbowPole.lerp(preferredBend,.55*guide);
   }
   solveArm(shoulder,targetWrist,elbowPole,elbow,handJoint);
   handShift.subVectors(handJoint,targetWrist);
   root.position.add(handShift);
 
   inverseArm.copy(root.quaternion).invert();
-  localElbow.copy(elbow).sub(root.position).applyQuaternion(inverseArm);
-  localShoulder.copy(shoulder).sub(root.position).applyQuaternion(inverseArm);
-  axis.subVectors(localElbow,wrist.position).normalize();
-  sleeve.position.copy(wrist.position);
-  sleeve.quaternion.setFromUnitVectors(linkAxis,axis);
-  elbowCap.position.copy(localElbow);
-  upper.position.copy(localElbow);
-  upper.quaternion.setFromUnitVectors(linkAxis,localShoulder.sub(localElbow).normalize());
-
-  wristBack.copy(linkAxis).applyQuaternion(wrist.quaternion);
-  const angle=wristBack.angleTo(axis);
   wantedWrist.copy(wrist.quaternion);
-  if (angle>.85) {
-    // Rotate around the wrist pivot to keep the hand inside its flexion limit.
-    wristCorrection.setFromUnitVectors(wristBack,axis).slerp(restWrist,.85/angle);
-    wrist.quaternion.premultiply(wristCorrection);
-  }
-  if (arm.contact?.alpha>.95 && (angle>.85 || handShift.lengthSq()>1e-7)) {
+  palmTarget.copy(root.quaternion).multiply(wantedWrist);
+  orientArm(shoulder,elbow,handJoint,palmTarget,side,armPose);
+  shoulderJoint.position.copy(shoulder).sub(root.position).applyQuaternion(inverseArm);
+  shoulderJoint.quaternion.copy(inverseArm).multiply(armPose.shoulder);
+  elbowHinge.rotation.x=armPose.elbow;
+  forearmRoll.rotation.z=armPose.neutralRoll+armPose.roll;
+  wrist.quaternion.copy(inverseArm).multiply(armPose.hand);
+  const angle=wantedWrist.angleTo(wrist.quaternion);
+  if (arm.contact?.alpha>.95 && (angle>.003 || handShift.lengthSq()>1e-7)) {
     digitCorrection.copy(wrist.quaternion).invert().multiply(wantedWrist);
     handShift.applyQuaternion(inverseArm).applyQuaternion(wantedWrist.invert());
     const {contacts,thumb,depth,indexOnly}=arm.contact;
@@ -219,28 +221,44 @@ export function articulateWorkArm(arm,body,side,aspect) {
   }
 }
 
-// Solve the first two joints against the fingertip target. The distal joint
-// keeps a small bend so the pad meets the surface instead of pointing into it.
+const fingerAim=new THREE.Euler(0,0,0,"YXZ");
+const fingerOrbit=new THREE.Quaternion();
+
+function fingerFlexion(ahead,depth,first,middle,last,tip) {
+  const tipForward=middle+last*Math.cos(tip);
+  const tipHeight=last*Math.sin(tip);
+  const outer=Math.hypot(tipForward,tipHeight);
+  const distance=limit(Math.hypot(ahead,depth),Math.abs(first-outer)+.0002,first+outer-.0002);
+  const hinge=Math.acos(limit((distance*distance-first*first-outer*outer)/(2*first*outer),-1,1));
+  return {
+    base:Math.atan2(depth,ahead)-Math.atan2(outer*Math.sin(hinge),first+outer*Math.cos(hinge)),
+    middle:hinge-Math.atan2(tipHeight,tipForward),
+  };
+}
+
 function touchDigit(digit,target,distal,alpha,isThumb=false) {
   const [first,middle,last=0]=digit.lengths;
   const {joints,anchor}=digit;
   digitToTarget.copy(target).sub(anchor.position);
   const aim=Math.atan2(-digitToTarget.x,-digitToTarget.z);
   const thumbSide=Math.sign(digit.splay);
-  const rotation=isThumb ? thumbSide*limit(aim*thumbSide,.25,1.18) : limit(aim,-.32,.32);
-  const ahead=-digitToTarget.x*Math.sin(rotation)-digitToTarget.z*Math.cos(rotation);
+  const rotation=isThumb ? thumbSide*limit(aim*thumbSide,.25,1.17) : limit(aim,-.31,.31);
+  // The thumb base can oppose across the palm. The two distal joints only bend.
+  const opposition=isThumb ? -thumbSide*limit(.22+Math.max(0,-digitToTarget.y)*5,.17,.52) : 0;
+  fingerOrbit.setFromEuler(fingerAim.set(0,rotation,opposition));
+  digitToTarget.applyQuaternion(fingerOrbit.invert());
+  const ahead=-digitToTarget.z;
   const depth=-digitToTarget.y;
-  const outer=Math.hypot(middle+last*Math.cos(distal),last*Math.sin(distal));
-  const distance=limit(Math.hypot(ahead,depth),Math.abs(first-outer)+.0002,first+outer-.0002);
-  const bend=Math.acos(limit((distance*distance-first*first-outer*outer)/(2*first*outer),-1,1));
-  const angle=Math.atan2(depth,ahead)-Math.atan2(outer*Math.sin(bend),first+outer*Math.cos(bend));
-  const middleAngle=bend-Math.atan2(last*Math.sin(distal),middle+last*Math.cos(distal));
+  const preliminary=fingerFlexion(ahead,depth,first,middle,last,distal);
+  // DIP flexion follows the PIP, with the fingertip pad adapting to the object.
+  const pad=last ? limit(.63*preliminary.middle*.72+distal*.28,0,1.31) : 0;
+  const flexion=last ? fingerFlexion(ahead,depth,first,middle,last,pad) : preliminary;
 
   anchor.rotation.y=blend(anchor.rotation.y,rotation,alpha);
-  anchor.rotation.z=blend(anchor.rotation.z,0,alpha);
-  joints[0].rotation.x=blend(joints[0].rotation.x,-limit(angle,-.24,isThumb ? .92 : 1.22),alpha);
-  joints[1].rotation.x=blend(joints[1].rotation.x,-limit(middleAngle,0,isThumb ? 1.15 : 1.55),alpha);
-  if (last) joints[2].rotation.x=blend(joints[2].rotation.x,-distal,alpha);
+  anchor.rotation.z=blend(anchor.rotation.z,opposition,alpha);
+  joints[0].rotation.x=blend(joints[0].rotation.x,-limit(flexion.base,-.25,isThumb ? .94 : 1.48),alpha);
+  joints[1].rotation.x=blend(joints[1].rotation.x,-limit(flexion.middle,0,isThumb ? 1.40 : 1.82),alpha);
+  if (last) joints[2].rotation.x=blend(joints[2].rotation.x,-pad,alpha);
 }
 
 export function gripWorkHand(arm,contacts,thumb,depth,alpha,indexOnly=false) {
@@ -270,19 +288,19 @@ export function gripNozzle(arm,alpha) {
 
 const restWrist=new THREE.Quaternion();
 
-export function poseWorkHand(arm,side,{curl,spread,brace,wristPitch,wristYaw,wristRoll},alpha) {
+export function poseWorkHand(arm,side,{curl,spread,brace,wristPitch,wristYaw,palmRoll},alpha) {
   const {wrist,fingers,thumb}=arm;
   arm.contact=undefined;
   wrist.rotation.x=blend(wrist.rotation.x,limit(wristPitch,-.28,.30),alpha);
   wrist.rotation.y=blend(wrist.rotation.y,limit(wristYaw,-.20,.20),alpha);
-  wrist.rotation.z=blend(wrist.rotation.z,limit(wristRoll,-.34,.34),alpha);
+  wrist.rotation.z=blend(wrist.rotation.z,limit(palmRoll,-.34,.34),alpha);
   fingers.forEach(({anchor,joints,splay},index)=>{
     const grip=limit(curl+index*.054,0,1.05);
     anchor.rotation.y=blend(anchor.rotation.y,splay*(.42+spread),alpha);
     anchor.rotation.z=blend(anchor.rotation.z,side*.025*(index-1),alpha);
     joints[0].rotation.x=blend(joints[0].rotation.x,-.085-grip*.91,alpha);
     joints[1].rotation.x=blend(joints[1].rotation.x,-.11-grip*.82,alpha);
-    joints[2].rotation.x=blend(joints[2].rotation.x,-.10-grip*.43,alpha);
+    joints[2].rotation.x=blend(joints[2].rotation.x,-(.11+grip*.82)*.63,alpha);
   });
   thumb.anchor.rotation.y=blend(thumb.anchor.rotation.y,thumb.splay*(.88+spread*.32-brace*.5),alpha);
   thumb.anchor.rotation.z=blend(thumb.anchor.rotation.z,-side*(.13+brace*.56),alpha);

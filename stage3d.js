@@ -1,10 +1,10 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=9";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=10";
 import {makePileField} from "./piles3d.js?v=7";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
-import {gripNozzle,poseWorkHand,restWorkSleeve} from "./hands3d.js?v=9";
-import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=9";
+import {gripNozzle,poseWorkHand,restWorkSleeve,shapeWorkSleeve} from "./hands3d.js?v=10";
+import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=10";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {showWaste} from "./waste3d.js?v=7";
 
@@ -662,6 +662,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
         if (cargo.visible) cargo.position.x=view.slotX(index);
       }
     }
+    for (const arm of hands.arms) shapeWorkSleeve(arm);
   }
 
   function showPackedWaste(group,point,maxSize) {

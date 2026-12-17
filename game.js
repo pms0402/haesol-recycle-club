@@ -1,11 +1,11 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=9";
+import {createStage} from "./stage3d.js?v=10";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=9";
+import {binSpots} from "./models3d.js?v=10";
 import {setupUpdates} from "./updates.js?v=6";
 import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
 

@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
-import {makeWorkArm} from "./hands3d.js?v=9";
+import {makeWorkArm} from "./hands3d.js?v=10";
 
 const palette = new Map();
 const boxes = new Map();

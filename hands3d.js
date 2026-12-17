@@ -117,9 +117,12 @@ export function makeWorkArm(side) {
   const sleeve=new THREE.Group();
   sleeve.position.set(side*.008,-.031,.077);
   const cloth=loft([
-    [.29,0,0,.063,.055],[.17,0,.001,.058,.048],
-    [.08,0,.001,.049,.040],[.026,0,0,.043,.035],[.004,0,0,.039,.030],
+    [.29,0,0,.063,.055],[.24,0,0,.061,.052],[.19,0,.001,.059,.049],
+    [.14,0,.001,.055,.045],[.096,0,.001,.051,.042],[.062,0,0,.047,.038],
+    [.035,0,0,.044,.035],[.018,0,0,.042,.034],[.004,0,0,.039,.030],
   ],mat.sleeve);
+  cloth.frustumCulled=false;
+  cloth.geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
   sleeve.add(cloth);
   sleeve.add(loft([
     [.033,0,0,.043,.035],[.026,0,0,.046,.037],[.012,0,0,.044,.037],
@@ -144,7 +147,8 @@ export function makeWorkArm(side) {
   root.add(skin);
   root.updateMatrixWorld(true);
   skin.bind(new THREE.Skeleton(skeleton),root.matrixWorld);
-  return {root,wrist,palm,fingers,thumb,sleeve,cloth,skin};
+  return {root,wrist,palm,fingers,thumb,sleeve,cloth,skin,
+    clothDirection:new THREE.Vector3(0,0,1),clothBind:cloth.geometry.attributes.position.array.slice()};
 }
 
 const linkAxis=new THREE.Vector3(0,0,1);
@@ -156,6 +160,10 @@ const digitToTarget=new THREE.Vector3();
 const sleeveDirection=new THREE.Vector3();
 const inverseWrist=new THREE.Quaternion();
 const restSleeve=new THREE.Quaternion();
+const clothEnd=new THREE.Vector3();
+const clothTangent=new THREE.Vector3();
+const clothOffset=new THREE.Vector3();
+const clothFrame=new THREE.Quaternion();
 const limit=THREE.MathUtils.clamp;
 
 function aimSleeve(arm,direction,length,alpha) {
@@ -166,6 +174,7 @@ function aimSleeve(arm,direction,length,alpha) {
   restSleeve.identity().slerp(sleeveBend,Math.min(1,.38/Math.max(.001,separation)));
   arm.sleeve.quaternion.slerp(restSleeve.multiply(alignSleeve),alpha);
   arm.cloth.scale.z=blend(arm.cloth.scale.z,length/.29,alpha);
+  arm.clothDirection.lerp(direction,alpha).normalize();
 }
 
 export function restWorkSleeve(arm,side,alpha) {
@@ -182,6 +191,33 @@ export function reachWorkSleeve(arm,elbow,alpha) {
   if (distance<.001) sleeveDirection.copy(linkAxis);
   else sleeveDirection.divideScalar(distance);
   aimSleeve(arm,sleeveDirection,length,alpha);
+}
+
+// The cuff follows the limited wrist angle. The fabric gradually turns back
+// towards the elbow so each sleeve enters from the correct side of the view.
+export function shapeWorkSleeve(arm) {
+  const {cloth,clothBind,clothDirection,sleeve}=arm;
+  const draw=cloth.geometry.attributes.position;
+  const length=cloth.scale.z*.29;
+  clothEnd.copy(clothDirection).applyQuaternion(inverseWrist.copy(sleeve.quaternion).invert());
+
+  for (let i=0;i<draw.count;i++) {
+    const j=i*3;
+    const t=clothBind[j+2]/.29;
+    const left=1-t;
+    const wrist=3*left*left*t*.24;
+    const elbow=3*left*t*t*.65+t*t*t;
+    const tangentWrist=3*.24*left*(1-3*t);
+    const tangentElbow=3*.65*t*(2-3*t)+3*t*t;
+    clothTangent.copy(clothEnd).multiplyScalar(tangentElbow);
+    clothTangent.z+=tangentWrist;
+    clothFrame.setFromUnitVectors(linkAxis,clothTangent.normalize());
+    clothOffset.set(clothBind[j],clothBind[j+1],0).applyQuaternion(clothFrame);
+    draw.setXYZ(i,clothOffset.x+clothEnd.x*elbow*length,
+      clothOffset.y+clothEnd.y*elbow*length,(clothOffset.z+(wrist+clothEnd.z*elbow)*length)/cloth.scale.z);
+  }
+  draw.needsUpdate=true;
+  cloth.geometry.computeVertexNormals();
 }
 
 // Solve the first two joints against the fingertip target. The distal joint

@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
-import {makeWorkArm} from "./hands3d.js?v=7";
+import {makeWorkArm} from "./hands3d.js?v=9";
 
 const palette = new Map();
 const boxes = new Map();
@@ -382,7 +382,7 @@ export function makeHands(parent) {
     return arm;
   });
   const held=group(root,0,.028,-.045);
-  const nozzle=group(arms[1].wrist,-.012,.039,-.089);
+  const nozzle=group(arms[1].palm,-.012,.039,-.089);
   const barrel=tube(nozzle,0,0,-.046,.024,.035,.17,"#5b8078");
   barrel.rotation.x=Math.PI/2;
   const tip=tube(nozzle,0,0,-.127,.031,.027,.028,"#a5c9be");

@@ -1,4 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
+import {handSurface} from "./hand-skin.js?v=9";
 import {randomFrom,texture} from "./visuals3d.js?v=5";
 
 const circularSegments=16;
@@ -36,8 +37,6 @@ function surfaces() {
   armSurfaces={
     skin:new THREE.MeshPhysicalMaterial({color:"#c99074",roughness:.63,clearcoat:.13,
       clearcoatRoughness:.56,bumpMap:skinGrain,bumpScale:.00055,vertexColors:true}),
-    nail:new THREE.MeshStandardMaterial({color:"#dab09e",roughness:.45}),
-    nailEdge:new THREE.MeshStandardMaterial({color:"#dcccc0",roughness:.51}),
     sleeve:new THREE.MeshStandardMaterial({color:"#465951",map:weave,roughness:.92}),
     cuff:new THREE.MeshStandardMaterial({color:"#38473f",map:weave,roughness:.9}),
     thread:new THREE.MeshStandardMaterial({color:"#78897e",roughness:.9}),
@@ -45,23 +44,19 @@ function surfaces() {
   return armSurfaces;
 }
 
-// Cross-sections use hand-local coordinates, with fingertips facing down -Z.
-function loft(stations,material,dorsalTendons=false) {
+// Sleeve cross-sections run along the forearm, away from the wrist.
+function loft(stations,material) {
   const vertices=[];
   const uvs=[];
-  const colors=[];
   const indices=[];
   const last=stations.length-1;
-  stations.forEach(([z,x,y,width,height,warmth=0],index)=>{
+  stations.forEach(([z,x,y,width,height],index)=>{
     for (let i=0;i<=circularSegments;i++) {
       const angle=(i%circularSegments)/circularSegments*Math.PI*2;
       const dorsal=Math.sin(angle);
       const across=Math.cos(angle);
-      const ridge=dorsalTendons ? Math.max(0,dorsal)**2*Math.sin(index/last*Math.PI)
-        *(1+Math.cos((across+.08)*Math.PI*5))*.0021 : 0;
-      vertices.push(x+across*width,y+dorsal*height+ridge,z);
+      vertices.push(x+across*width,y+dorsal*height,z);
       uvs.push(i/circularSegments,index/last);
-      colors.push(.91+dorsal*.047+warmth,.83+dorsal*.104-warmth*.42,.81+dorsal*.105-warmth*.68);
       if (index<last && i<circularSegments) {
         const a=index*(circularSegments+1)+i;
         const b=a+circularSegments+1;
@@ -72,7 +67,6 @@ function loft(stations,material,dorsalTendons=false) {
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
   geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2));
-  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const normals=geometry.attributes.normal;
@@ -88,117 +82,106 @@ function loft(stations,material,dorsalTendons=false) {
   return new THREE.Mesh(geometry,material);
 }
 
-function segment(root,length,width,depth,tip,mat) {
-  const nose=tip ? .04 : .68;
-  root.add(loft([
-    [.003,0,0,width*.57,depth*.62],
-    [0,0,0,width,depth],
-    [-length*.27,0,.001,width*.91,depth*.93],
-    [-length*.72,0,-.0005,width*.80,depth*.82,.025],
-    [-length*.95,0,-.001,width*nose,depth*nose,.045],
-    [-length-.002,0,-.001,width*.07,depth*.08,.045],
-  ],mat.skin));
-  if (tip) {
-    const nail=loft([
-      [-length*.38,0,depth*.76,width*.29,.0003],
-      [-length*.52,0,depth*.76,width*.60,.00125],
-      [-length*.76,0,depth*.63,width*.57,.0011],
-      [-length*.84,0,depth*.51,width*.40,.0003],
-    ],mat.nail);
-    root.add(nail);
-    root.add(loft([
-      [-length*.79,0,depth*.59,width*.54,.0007],
-      [-length*.85,0,depth*.50,width*.39,.0003],
-    ],mat.nailEdge));
-  }
-}
-
-function digit(root,{x,y,z,length,width,depth,splay,thumb=false},mat) {
+function digit(palm,side,skeleton,{x,y,z,length,width,depth,splay,restYaw=0}) {
   const anchor=new THREE.Group();
-  anchor.position.set(x,y,z);
-  root.add(anchor);
+  anchor.position.set(side*x,y,z);
+  anchor.rotation.y=side*restYaw;
+  palm.add(anchor);
+  const index=skeleton.length;
   const joints=[];
-  const lengths=(thumb ? [.52,.48] : [.44,.32,.24]).map(portion=>length*portion);
+  const lengths=(restYaw ? [.52,.48] : [.44,.32,.24]).map(portion=>length*portion);
   let current=anchor;
-  lengths.forEach((length,index)=>{
-    const joint=new THREE.Group();
+  for (const segment of lengths) {
+    const joint=new THREE.Bone();
     current.add(joint);
+    skeleton.push(joint);
     joints.push(joint);
-    const size=index===0 ? 1 : index===1 ? .87 : .77;
-    segment(joint,length,width*size,depth*size,index===lengths.length-1,mat);
     const tip=new THREE.Group();
-    tip.position.z=-length;
+    tip.position.z=-segment;
     joint.add(tip);
     current=tip;
-  });
-  return {anchor,joints,splay,lengths,tip:current};
+  }
+  return {anchor,joints,splay:side*splay,lengths,tip:current,x,y,z,width,depth,index,restYaw};
 }
 
 export function makeWorkArm(side) {
   const mat=surfaces();
-  const root=new THREE.Group();
-  const wrist=new THREE.Group();
+  const root=new THREE.Bone();
+  const wrist=new THREE.Bone();
+  const palm=new THREE.Group();
+  wrist.position.set(side*.007,-.028,.071);
+  palm.position.copy(wrist.position).negate();
+  wrist.add(palm);
   root.add(wrist);
 
   const sleeve=new THREE.Group();
   sleeve.position.set(side*.008,-.031,.077);
-  sleeve.add(loft([
+  const cloth=loft([
     [.29,0,0,.063,.055],[.17,0,.001,.058,.048],
-    [.08,0,.001,.049,.040],[.024,0,0,.042,.034],[.012,0,0,.038,.031],
-  ],mat.sleeve));
+    [.08,0,.001,.049,.040],[.026,0,0,.043,.035],[.004,0,0,.039,.030],
+  ],mat.sleeve);
+  sleeve.add(cloth);
   sleeve.add(loft([
-    [.033,0,0,.041,.034],[.027,0,0,.044,.035],[.012,0,0,.040,.034],
-    [.002,0,0,.037,.030],[-.004,0,0,.032,.025],
+    [.033,0,0,.043,.035],[.026,0,0,.046,.037],[.012,0,0,.044,.037],
+    [.003,0,0,.042,.035],[-.001,0,0,.039,.032],
   ],mat.cuff));
   sleeve.add(loft([
-    [.026,0,0,.044,.035],[.024,0,0,.045,.036],[.022,0,0,.043,.035],
+    [.026,0,0,.046,.037],[.024,0,0,.0465,.0375],[.022,0,0,.045,.037],
   ],mat.thread));
   root.add(sleeve);
 
-  wrist.add(loft([
-    [.094,side*.01,-.034,.033,.023],[.071,side*.007,-.021,.03,.020],
-    [.045,side*.005,-.009,.031,.019],[.017,side*.002,.001,.039,.018],
-    [-.009,0,.002,.042,.017],[-.032,-side*.002,.001,.041,.013,.025],
-    [-.049,-side*.004,-.002,.037,.012,.03],[-.056,-side*.004,-.004,.027,.006,.03],
-    [-.058,-side*.004,-.004,.013,.001,.03],
-  ],mat.skin,true));
-
+  const skeleton=[root,wrist];
   const fingers=[
     {x:-.030,y:.003,z:-.041,length:.065,width:.0103,depth:.0092,splay:.055},
     {x:-.010,y:.003,z:-.050,length:.075,width:.0101,depth:.0094,splay:.009},
     {x:.009,y:.001,z:-.048,length:.068,width:.0091,depth:.0086,splay:-.075},
     {x:.027,y:-.002,z:-.040,length:.054,width:.0078,depth:.0076,splay:-.18},
-  ].map(({x,splay,...finger})=>digit(wrist,{...finger,x:side*x,splay:side*splay},mat));
+  ].map(finger=>digit(palm,side,skeleton,finger));
+  const thumb=digit(palm,side,skeleton,{x:-.034,y:-.009,z:.003,length:.058,
+    width:.011,depth:.010,splay:.83,restYaw:.69});
 
-  const thumb=digit(wrist,{x:-side*.029,y:-.008,z:-.001,length:.058,
-    width:.012,depth:.010,splay:side*.83,thumb:true},mat);
-
-  return {root,wrist,fingers,thumb,sleeve};
+  const skin=handSurface(side,fingers,thumb,mat.skin);
+  root.add(skin);
+  root.updateMatrixWorld(true);
+  skin.bind(new THREE.Skeleton(skeleton),root.matrixWorld);
+  return {root,wrist,palm,fingers,thumb,sleeve,cloth,skin};
 }
 
 const linkAxis=new THREE.Vector3(0,0,1);
-const sleeveRest=new THREE.Vector3(.055,-.13,.23).normalize();
+const sleeveRest=new THREE.Vector3(.044,-.071,.25).normalize();
+const palmAxis=new THREE.Vector3();
+const sleeveBend=new THREE.Quaternion();
+const alignSleeve=new THREE.Quaternion();
 const digitToTarget=new THREE.Vector3();
 const sleeveDirection=new THREE.Vector3();
 const inverseWrist=new THREE.Quaternion();
 const restSleeve=new THREE.Quaternion();
 const limit=THREE.MathUtils.clamp;
 
+function aimSleeve(arm,direction,length,alpha) {
+  palmAxis.copy(linkAxis).applyQuaternion(arm.wrist.quaternion);
+  const separation=palmAxis.angleTo(direction);
+  sleeveBend.setFromUnitVectors(palmAxis,direction);
+  alignSleeve.setFromUnitVectors(linkAxis,palmAxis);
+  restSleeve.identity().slerp(sleeveBend,Math.min(1,.38/Math.max(.001,separation)));
+  arm.sleeve.quaternion.slerp(restSleeve.multiply(alignSleeve),alpha);
+  arm.cloth.scale.z=blend(arm.cloth.scale.z,length/.29,alpha);
+}
+
 export function restWorkSleeve(arm,side,alpha) {
   sleeveDirection.copy(sleeveRest);
   sleeveDirection.x*=side;
-  restSleeve.setFromUnitVectors(linkAxis,sleeveDirection);
-  arm.sleeve.quaternion.slerp(restSleeve,alpha);
-  arm.sleeve.scale.z=blend(arm.sleeve.scale.z,.94,alpha);
+  aimSleeve(arm,sleeveDirection,.275,alpha);
 }
 
 export function reachWorkSleeve(arm,elbow,alpha) {
   sleeveDirection.copy(elbow).sub(arm.root.position)
     .applyQuaternion(inverseWrist.copy(arm.root.quaternion).invert()).sub(arm.sleeve.position);
-  const length=limit(sleeveDirection.length(),.19,.81);
-  restSleeve.setFromUnitVectors(linkAxis,sleeveDirection.normalize());
-  arm.sleeve.quaternion.slerp(restSleeve,alpha);
-  arm.sleeve.scale.z=blend(arm.sleeve.scale.z,length/.29,alpha);
+  const distance=sleeveDirection.length();
+  const length=limit(distance,.21,.93);
+  if (distance<.001) sleeveDirection.copy(linkAxis);
+  else sleeveDirection.divideScalar(distance);
+  aimSleeve(arm,sleeveDirection,length,alpha);
 }
 
 // Solve the first two joints against the fingertip target. The distal joint
@@ -207,8 +190,9 @@ function touchDigit(digit,target,distal,alpha,isThumb=false) {
   const [first,middle,last=0]=digit.lengths;
   const {joints,anchor}=digit;
   digitToTarget.copy(target).sub(anchor.position);
-  const rotation=limit(Math.atan2(-digitToTarget.x,-digitToTarget.z),
-    isThumb ? -1.25 : -.36,isThumb ? 1.25 : .36);
+  const aim=Math.atan2(-digitToTarget.x,-digitToTarget.z);
+  const thumbSide=Math.sign(digit.splay);
+  const rotation=isThumb ? thumbSide*limit(aim*thumbSide,.25,1.18) : limit(aim,-.32,.32);
   const ahead=-digitToTarget.x*Math.sin(rotation)-digitToTarget.z*Math.cos(rotation);
   const depth=-digitToTarget.y;
   const outer=Math.hypot(middle+last*Math.cos(distal),last*Math.sin(distal));
@@ -219,8 +203,8 @@ function touchDigit(digit,target,distal,alpha,isThumb=false) {
 
   anchor.rotation.y=blend(anchor.rotation.y,rotation,alpha);
   anchor.rotation.z=blend(anchor.rotation.z,0,alpha);
-  joints[0].rotation.x=blend(joints[0].rotation.x,-limit(angle,-.36,1.4),alpha);
-  joints[1].rotation.x=blend(joints[1].rotation.x,-limit(middleAngle,0,1.75),alpha);
+  joints[0].rotation.x=blend(joints[0].rotation.x,-limit(angle,-.24,isThumb ? .92 : 1.22),alpha);
+  joints[1].rotation.x=blend(joints[1].rotation.x,-limit(middleAngle,0,isThumb ? 1.15 : 1.55),alpha);
   if (last) joints[2].rotation.x=blend(joints[2].rotation.x,-distal,alpha);
 }
 
@@ -252,11 +236,11 @@ const restWrist=new THREE.Quaternion();
 
 export function poseWorkHand(arm,side,{curl,spread,brace,wristPitch,wristYaw,wristRoll},alpha) {
   const {wrist,fingers,thumb}=arm;
-  wrist.rotation.x=blend(wrist.rotation.x,wristPitch,alpha);
-  wrist.rotation.y=blend(wrist.rotation.y,wristYaw,alpha);
-  wrist.rotation.z=blend(wrist.rotation.z,wristRoll,alpha);
+  wrist.rotation.x=blend(wrist.rotation.x,limit(wristPitch,-.28,.30),alpha);
+  wrist.rotation.y=blend(wrist.rotation.y,limit(wristYaw,-.20,.20),alpha);
+  wrist.rotation.z=blend(wrist.rotation.z,limit(wristRoll,-.34,.34),alpha);
   fingers.forEach(({anchor,joints,splay},index)=>{
-    const grip=curl+index*.062;
+    const grip=limit(curl+index*.054,0,1.05);
     anchor.rotation.y=blend(anchor.rotation.y,splay*(.42+spread),alpha);
     anchor.rotation.z=blend(anchor.rotation.z,side*.025*(index-1),alpha);
     joints[0].rotation.x=blend(joints[0].rotation.x,-.085-grip*.91,alpha);

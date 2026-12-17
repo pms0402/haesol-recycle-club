@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {gripWorkHand,reachWorkSleeve} from "./hands3d.js?v=7";
+import {gripWorkHand,reachWorkSleeve} from "./hands3d.js?v=9";
 import {pressShape,wasteById} from "./waste.js";
 import {poseWaste,showWaste,wasteProgress} from "./waste3d.js?v=7";
 
@@ -169,34 +169,41 @@ export function createGraspDisplay(scene,hands) {
       const retreat=(1-close)*.022;
       anchor.addScaledVector(normal,retreat);
       const open=target=>target.clone().addScaledVector(normal,(1-close)*.038);
+      const elbow=V(side*.285*Math.min(aspect,1),-.455,-.15).sub(hands.root.position);
       const position=anchor.clone().applyQuaternion(pose.rotation).add(pose.position).sub(hands.root.position);
+      if (roundForms.has(info.form) && !manipulating) {
+        const forearm=elbow.clone().sub(position).applyQuaternion(inverse.copy(pose.rotation).invert());
+        forearm.addScaledVector(normal,-forearm.dot(normal));
+        const back=forward.clone().negate();
+        const angle=Math.atan2(normal.dot(back.clone().cross(forearm)),back.dot(forearm));
+        orientation.premultiply(turn.setFromAxisAngle(normal,clamp(angle,-.68,.68)));
+      }
       arm.root.position.lerp(position,reach);
       arm.root.quaternion.slerp(pose.rotation.clone().multiply(orientation),reach);
       gripWorkHand(arm,contacts.map(t=>inHand(open(t),anchor,orientation)),inHand(open(thumb),anchor,orientation),
         flat ? .12 : pinching ? .55 : .48,reach,pinching);
-      const elbow=V(side*.285*Math.min(aspect,1),-.455,-.15).sub(hands.root.position);
       reachWorkSleeve(arm,elbow,reach);
     }
   }
 
   function captureHands() {
-    return hands.arms.map(({root,wrist,fingers,thumb,sleeve})=>({
+    return hands.arms.map(({root,wrist,fingers,thumb,sleeve,cloth})=>({
       position:root.position.clone().add(hands.root.position),
       rotation:root.quaternion.clone(),
       joints:[wrist,sleeve,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints]
         .map(joint=>joint.quaternion.clone()),
-      sleeveLength:sleeve.scale.z,
+      sleeveLength:cloth.scale.z,
     }));
   }
 
   function shiftHands(from,amount) {
-    hands.arms.forEach(({root,wrist,fingers,thumb,sleeve},index)=>{
+    hands.arms.forEach(({root,wrist,fingers,thumb,sleeve,cloth},index)=>{
       const start=from[index];
       root.position.lerp(start.position.clone().sub(hands.root.position),1-amount);
       root.quaternion.slerp(start.rotation,1-amount);
       const joints=[wrist,sleeve,...fingers.flatMap(finger=>[finger.anchor,...finger.joints]),thumb.anchor,...thumb.joints];
       joints.forEach((joint,i)=>joint.quaternion.slerp(start.joints[i],1-amount));
-      sleeve.scale.z=THREE.MathUtils.lerp(start.sleeveLength,sleeve.scale.z,amount);
+      cloth.scale.z=THREE.MathUtils.lerp(start.sleeveLength,cloth.scale.z,amount);
     });
   }
 

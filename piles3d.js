@@ -1,7 +1,8 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {shadowTexture,texture} from "./visuals3d.js?v=5";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
-import {wasteProgress,wasteRecipe} from "./waste3d.js?v=7";
+import {wasteProgress} from "./waste3d.js?v=7";
+import {pileRecipe} from "./pile-geometry.js?v=13";
 
 const dummy=new THREE.Object3D();
 const blobDummy=new THREE.Object3D();
@@ -31,7 +32,64 @@ function dirtDecal() {
   return dirtMaterial;
 }
 
-function shadowField(parent,points,offset) {
+function updateRange(attribute,index,width) {
+  attribute.addUpdateRange(index*width,width);
+  attribute.needsUpdate=true;
+}
+
+function instanceBatch(parent,specs,capacity,sphere) {
+  const parts=specs.map(({geometry,material,tag})=>{
+    const part=new THREE.InstancedMesh(geometry,material,capacity);
+    part.castShadow=false;
+    part.receiveShadow=tag!=="dirt" && tag!=="shadow";
+    part.renderOrder=tag==="dirt" ? 2 : tag==="shadow" ? 1 : 0;
+    part.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    part.boundingSphere=sphere;
+    part.count=0;
+    part.visible=false;
+    parent.add(part);
+    return part;
+  });
+  const ids=[];
+  const slots=new Map();
+  function slot(id,visible) {
+    const existing=slots.get(id);
+    if (visible && existing!==undefined) return existing;
+    if (visible) {
+      const index=ids.length;
+      ids.push(id);
+      slots.set(id,index);
+      for (const part of parts) {
+        part.count=ids.length;
+        part.visible=true;
+      }
+      return index;
+    }
+    if (existing===undefined) return -1;
+    const last=ids.length-1;
+    const moved=ids.pop();
+    slots.delete(id);
+    if (existing!==last) {
+      ids[existing]=moved;
+      slots.set(moved,existing);
+    }
+    for (const part of parts) {
+      part.count=ids.length;
+      part.visible=ids.length>0;
+      if (existing===last) continue;
+      part.instanceMatrix.array.copyWithin(existing*16,last*16,last*16+16);
+      updateRange(part.instanceMatrix,existing,16);
+      if (part.instanceColor) {
+        part.instanceColor.array.copyWithin(existing*3,last*3,last*3+3);
+        updateRange(part.instanceColor,existing,3);
+      }
+    }
+    return -1;
+  }
+  return {parts,slot,slots};
+}
+
+function shadowField(parent,count,offsetId,sphere) {
   if (!shadowGeometry) {
     shadowGeometry=new THREE.PlaneGeometry(1,1);
     shadowGeometry.rotateX(-Math.PI/2);
@@ -39,122 +97,149 @@ function shadowField(parent,points,offset) {
       map:shadowTexture(),transparent:true,depthWrite:false,opacity:.84,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-1,
     });
   }
-  const shadows=new THREE.InstancedMesh(shadowGeometry,shadowMaterial,points.length);
-  shadows.renderOrder=1;
-  shadows.frustumCulled=false;
-  parent.add(shadows);
-  return (point,scale)=>{
+  const batch=instanceBatch(parent,[{geometry:shadowGeometry,material:shadowMaterial,tag:"shadow"}],count,sphere);
+  return (point,y,visible)=>{
+    const index=batch.slot(point.id,visible && y<=.49);
+    if (index<0) return;
     const [w,,d]=wasteById[point.variant].size;
-    const scaleAtFloor=point.y>.49 ? minScale : scale;
-    blobDummy.position.set(point.x+.10*scale,.012+(point.id-offset)*.000001,point.z-.15*scale);
+    const scale=point.scale;
+    blobDummy.position.set(point.x+.10*scale,.012+(point.id-offsetId)*.000001,point.z-.15*scale);
     blobDummy.rotation.y=point.angle;
-    blobDummy.scale.set(scaleAtFloor*(w+.33),1,scaleAtFloor*(d+.27));
+    blobDummy.scale.set(scale*(w+.33),1,scale*(d+.27));
     blobDummy.updateMatrix();
-    shadows.setMatrixAt(point.id-offset,blobDummy.matrix);
-    shadows.instanceMatrix.needsUpdate=true;
+    const mesh=batch.parts[0];
+    mesh.setMatrixAt(index,blobDummy.matrix);
+    updateRange(mesh.instanceMatrix,index,16);
   };
 }
 
-function instances(parent,variant,points,drawShadow) {
-  const info=wasteById[variant];
-  const [w,h,d]=info.size;
-  const dirty=points.some(point=>point.dirty);
-  const specs=[...wasteRecipe(variant)];
-  if (dirty) specs.push({geometry:dirtGeometry,material:dirtDecal(),at:[0,h*.45,d*.503],tag:"dirt",rotation:[0,0,-.15]});
-  const parts=specs.map(({geometry,material,tag})=>{
-    const part=new THREE.InstancedMesh(geometry,material,points.length);
-    part.castShadow=false;
-    part.receiveShadow=tag!=="dirt";
-    if (tag==="dirt") part.renderOrder=2;
-    parent.add(part);
-    return part;
-  });
+function placePart(mesh,index,point,y,spec,spread,height,dx=0,dy=0,sx=1,sy=1,sz=1,twist=0) {
+  const pitch=point.tilt ?? 0;
+  const yaw=point.angle;
+  const roll=pitch*-.50;
+  const scale=point.scale;
+  dummy.rotation.set(pitch,yaw,roll);
+  offset.set((spec.at[0]+dx)*spread,(spec.at[1]+dy)*height,spec.at[2]*spread)
+    .multiplyScalar(scale).applyQuaternion(dummy.quaternion);
+  dummy.position.set(point.x,y,point.z).add(offset);
+  dummy.rotation.set(pitch+spec.rotation[0],yaw+spec.rotation[1]+twist,roll+spec.rotation[2]);
+  dummy.scale.set(Math.max(minScale,scale*spread*sx),Math.max(minScale,scale*height*sy),
+    Math.max(minScale,scale*spread*sz));
+  dummy.updateMatrix();
+  mesh.setMatrixAt(index,dummy.matrix);
+  updateRange(mesh.instanceMatrix,index,16);
+}
 
-  function pose(index,point,amount,prep={},motion) {
-    const scale=amount>0 ? point.scale*amount : minScale;
-    const {press,pull,turn}=wasteProgress(point,prep,motion);
-    const {height:reducedHeight,spread}=pressShape(info.type,press);
-    dummy.rotation.set(point.tilt ?? 0,point.angle,point.tilt ? -point.tilt*.50 : 0);
+function instances(parent,variant,count,sphere) {
+  const specs=pileRecipe(variant);
+  const [w,h]=wasteById[variant].size;
+  const {parts,slot,slots}=instanceBatch(parent,specs,count,sphere);
+
+  function pose(point,y,visible,progress,shape) {
+    const isNew=!slots.has(point.id);
+    const index=slot(point.id,visible);
+    if (index<0) return;
+    const {pull,turn}=progress;
+    const {spread,height}=shape;
+    if (isNew) tint.setScalar(.85+.15*(point.shade ?? 1));
     for (const [i,part] of parts.entries()) {
       const spec=specs[i];
-      let dx=0,dy=0,sx=1,sy=1,sz=1,twist=0;
       if (spec.tag==="label") {
-        dx=w*.44*pull;
-        dy=h*.23*pull;
-        sx=sy=sz=1-pull;
+        placePart(part,index,point,y,spec,spread,height,w*.44*pull,h*.23*pull,1-pull,1-pull,1-pull);
       } else if (spec.tag==="cap") {
-        dy=h*.57*turn;
-        twist=turn*Math.PI*2;
-        sx=sy=sz=turn>.96 ? 0 : 1;
-      } else if (spec.tag==="dirt") {
-        const wash=motion?.kind==="wash" ? motion.fraction : prep.washProgress ?? 0;
-        const size=point.dirty && !prep.washed ? 1-wash : 0;
-        sx=w*1.02*size;
-        sy=h*.74*size;
+        const size=turn>.96 ? 0 : 1;
+        placePart(part,index,point,y,spec,spread,height,0,h*.57*turn,size,size,size,turn*Math.PI*2);
+      } else {
+        placePart(part,index,point,y,spec,spread,height);
       }
-      const yaw=dummy.rotation.y;
-      const pitch=dummy.rotation.x;
-      const roll=dummy.rotation.z;
-      offset.set((spec.at[0]+dx)*spread,(spec.at[1]+dy)*reducedHeight,spec.at[2]*spread)
-        .multiplyScalar(scale).applyQuaternion(dummy.quaternion);
-      dummy.position.set(point.x,point.y,point.z).add(offset);
-      dummy.rotation.set(pitch+spec.rotation[0],yaw+spec.rotation[1]+twist,roll+spec.rotation[2]);
-      dummy.scale.set(Math.max(minScale,scale*spread*sx),Math.max(minScale,scale*reducedHeight*sy),
-        Math.max(minScale,scale*spread*sz));
-      dummy.updateMatrix();
-      part.setMatrixAt(index,dummy.matrix);
-      part.instanceMatrix.needsUpdate=true;
-      dummy.rotation.set(pitch,yaw,roll);
+      if (isNew) {
+        part.setColorAt(index,tint);
+        updateRange(part.instanceColor,index,3);
+      }
     }
-    drawShadow(point,scale);
   }
 
-  for (const [index,point] of points.entries()) {
-    pose(index,point,1);
-    for (const part of parts) {
-      tint.setScalar(.85+.15*(point.shade ?? 1));
-      part.setColorAt(index,tint);
-    }
-  }
-  for (const part of parts) {
-    part.instanceColor.needsUpdate=true;
-    part.computeBoundingSphere();
-    // A held or twisted piece can extend slightly beyond the pile's resting bounds.
-    part.boundingSphere.radius+=.75;
-  }
-  function hit(index,ray) {
+  function hit(id,ray) {
+    const index=slots.get(id);
+    if (index===undefined) return Infinity;
     caster.ray.copy(ray);
     intersections.length=0;
-    for (const [partIndex,part] of parts.entries()) {
-      if (specs[partIndex].tag==="dirt") continue;
+    for (const part of parts) {
       pickMesh.geometry=part.geometry;
       pickMesh.material=part.material;
       part.getMatrixAt(index,pickMesh.matrixWorld);
       pickMesh.matrixWorld.premultiply(part.matrixWorld);
       pickMesh.raycast(caster,intersections);
     }
-    return intersections.reduce((closest,entry)=>Math.min(closest,entry.distance),Infinity);
+    let distance=Infinity;
+    for (const intersection of intersections) distance=Math.min(distance,intersection.distance);
+    return distance;
   }
   return {pose,hit};
 }
 
-export function makePileField(scene,layout) {
+function dirtField(parent,count,sphere) {
+  const batch=count ? instanceBatch(parent,[{geometry:dirtGeometry,material:dirtDecal(),tag:"dirt"}],count,sphere) : undefined;
+  return (point,y,visible,prep,action,shape)=>{
+    if (!batch || !point.dirty) return;
+    const wash=action?.kind==="wash" ? action.fraction : prep.washProgress ?? 0;
+    const size=1-wash;
+    const index=batch.slot(point.id,visible && !prep.washed && size>0);
+    if (index<0) return;
+    const [w,h,d]=wasteById[point.variant].size;
+    const spec={at:[0,h*.45,d*.503],rotation:[0,0,-.15]};
+    const mesh=batch.parts[0];
+    placePart(mesh,index,point,y,spec,shape.spread,shape.height,0,0,w*1.02*size,h*.74*size);
+    tint.setScalar(.85+.15*(point.shade ?? 1));
+    mesh.setColorAt(index,tint);
+    updateRange(mesh.instanceColor,index,3);
+  };
+}
+
+export function makePileField(scene,layout,jobs) {
   const parent=new THREE.Group();
   scene.add(parent);
-  const {offset,points}=layout;
-  const levels=points.map(point=>point.y);
-  let stamp;
-  const drawShadow=shadowField(parent,points,offset);
-  const pointsByVariant=new Map();
-  for (const point of layout.points) {
-    if (!pointsByVariant.has(point.variant)) pointsByVariant.set(point.variant,[]);
-    pointsByVariant.get(point.variant).push(point);
+  const {offset,points,minX,maxX,minZ,maxZ}=layout;
+  const sphere=new THREE.Sphere(new THREE.Vector3((minX+maxX)/2,1.8,(minZ+maxZ)/2),
+    Math.hypot((maxX-minX)/2,3,(maxZ-minZ)/2)+1);
+  const endsAt=offset+points.length;
+  const levels=Float64Array.from(points,point=>point.y);
+  const pending=new Set();
+  const stacks=new Map();
+  const variants=new Map();
+  const pickGrid=new Map();
+  const pointBounds=new THREE.Vector3();
+  let pickPadding=.11;
+  let dirtCount=0;
+  for (const point of points) {
+    if (point.stack!==undefined) {
+      if (!stacks.has(point.stack)) stacks.set(point.stack,[]);
+      stacks.get(point.stack).push(point);
+    }
+    const job=jobs[point.type];
+    if (!job.stock[point.id]) continue;
+    pending.add(point.id);
+    if (!variants.has(point.variant)) variants.set(point.variant,{count:0,bounds:new THREE.Box3()});
+    const variant=variants.get(point.variant);
+    variant.count++;
+    variant.bounds.expandByPoint(pointBounds.set(point.x,point.y,point.z));
+    if (point.dirty && !job.prep[point.id]?.washed) dirtCount++;
+    const key=Math.floor(point.x)+"/"+Math.floor(point.z);
+    if (!pickGrid.has(key)) pickGrid.set(key,[]);
+    pickGrid.get(key).push(point);
+    const [width,,depth]=wasteDimensions(point,true);
+    pickPadding=Math.max(pickPadding,(width+depth)/2);
   }
-  const sets=Array.from(pointsByVariant,([variant,points])=>({
-    type:points[0].type,points,items:instances(parent,variant,points,drawShadow),revision:-1,day:0,motion:undefined,
+  const dirtyStacks=new Set(stacks.keys());
+  const shadow=shadowField(parent,pending.size,offset,sphere);
+  const dirt=dirtField(parent,dirtCount,sphere);
+  const sets=new Map(Array.from(variants,([variant,{count,bounds}])=>{
+    // Keep coverage for the original stack level as well as fallen pieces.
+    bounds.min.y=0;
+    bounds.expandByScalar(.75);
+    return [variant,instances(parent,variant,count,bounds.getBoundingSphere(new THREE.Sphere()))];
   }));
-  const indexById=new Map();
-  sets.forEach(set=>set.points.forEach((point,index)=>indexById.set(point.id,{set,index})));
+  let previousMotion;
   return {
     group:parent,
     dispose() {
@@ -163,41 +248,62 @@ export function makePileField(scene,layout) {
     },
     elevation:point=>levels[point.id-offset] ?? point.y,
     hitDistance(id,ray) {
-      const located=indexById.get(id);
-      return located ? located.set.items.hit(located.index,ray) : Infinity;
+      const variant=points[id-offset]?.variant;
+      return sets.get(variant)?.hit(id,ray) ?? Infinity;
     },
-    update(jobs,day,motion) {
-      const revision=day+"/"+Object.values(jobs).map(job=>job.revision).join("/");
-      const moved=new Set();
-      if (stamp!==revision) {
-        const heightByStack=new Map();
-        for (const point of layout.points) {
-          if (point.stack===undefined) continue;
+    candidates(x,z,endX,endZ) {
+      const fromX=Math.floor(Math.min(x,endX)-pickPadding);
+      const toX=Math.floor(Math.max(x,endX)+pickPadding);
+      const fromZ=Math.floor(Math.min(z,endZ)-pickPadding);
+      const toZ=Math.floor(Math.max(z,endZ)+pickPadding);
+      const found=[];
+      for (let i=fromX;i<=toX;i++) {
+        for (let j=fromZ;j<=toZ;j++) {
+          const bucket=pickGrid.get(i+"/"+j);
+          if (bucket) found.push(...bucket);
+        }
+      }
+      return found.sort((a,b)=>a.id-b.id);
+    },
+    invalidate(point) {
+      pending.add(point.id);
+      if (point.stack!==undefined) dirtyStacks.add(point.stack);
+    },
+    update(jobs,motion) {
+      const sample=motion?.sampleId;
+      const active=sample>=offset && sample<endsAt ? motion : undefined;
+      if (previousMotion!==active) {
+        if (previousMotion) pending.add(previousMotion.sampleId);
+        if (active) pending.add(sample);
+        previousMotion=active;
+      }
+      for (const stack of dirtyStacks) {
+        let y=.008;
+        for (const point of stacks.get(stack)) {
+          const index=point.id-offset;
           const job=jobs[point.type];
-          const base=heightByStack.get(point.stack) ?? .008;
-          if (levels[point.id-offset]!==base) moved.add(point.id);
-          levels[point.id-offset]=base;
+          if (job.stock[point.id] && levels[index]!==y) pending.add(point.id);
+          levels[index]=y;
           if (!job.stock[point.id]) continue;
           const pressed=job.prep[point.id]?.prepared && compressible(point);
-          heightByStack.set(point.stack,base+wasteDimensions(point,pressed)[1]*.86);
+          y+=wasteDimensions(point,pressed)[1]*.86;
         }
-        stamp=revision;
       }
-      for (const set of sets) {
-        const job=jobs[set.type];
-        const changed=set.revision!==job.revision || set.day!==day;
-        const active=motion?.type===set.type ? motion : undefined;
-        if (!changed && !moved.size && set.motion===active) continue;
-        set.points.forEach((point,index)=>{
-          if (!changed && !moved.has(point.id) && point.id!==set.motion?.sampleId && point.id!==active?.sampleId) return;
-          const placed=point.y===levels[point.id-offset] ? point : {...point,y:levels[point.id-offset]};
-          const action=point.id===active?.sampleId ? active : undefined;
-          set.items.pose(index,placed,job.stock[point.id] && !action?.isolated ? 1 : 0,job.prep[point.id],action);
-        });
-        set.revision=job.revision;
-        set.day=day;
-        set.motion=active;
+      dirtyStacks.clear();
+      for (const id of pending) {
+        const point=points[id-offset];
+        const job=jobs[point.type];
+        const action=id===active?.sampleId ? active : undefined;
+        const y=levels[id-offset];
+        const visible=Boolean(job.stock[id] && !action?.isolated);
+        const prep=job.prep[id] ?? {};
+        const progress=visible ? wasteProgress(point,prep,action) : undefined;
+        const shape=progress ? pressShape(point.type,progress.press) : undefined;
+        sets.get(point.variant)?.pose(point,y,visible,progress,shape);
+        shadow(point,y,visible);
+        dirt(point,y,visible,prep,action,shape);
       }
+      pending.clear();
     },
   };
 }

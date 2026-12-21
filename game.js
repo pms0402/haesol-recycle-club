@@ -1,5 +1,5 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=12";
+import {createStage} from "./stage3d.js?v=13";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
@@ -248,6 +248,7 @@ function takeFromGround(type,pieces,cart=true) {
   for (const point of pieces) {
     job.stock[point.id]=0;
     delete job.prep[point.id];
+    stage?.groundChanged(point,true);
   }
   job.left-=pieces.length;
   job.revision++;
@@ -324,6 +325,7 @@ function applyProgress(type,value,id) {
     if (finished) working.prepared=true;
     job.prep[id]=working;
     job.revision++;
+    stage.groundChanged(currentYard().points[id]);
     if (finished) {
       collectDebris(type,id);
       return;
@@ -840,6 +842,7 @@ function endGrip(cancel=false) {
     const prep=job.prep[sampleId] ?? (job.prep[sampleId]={});
     prep.washProgress=fraction;
     job.revision++;
+    stage?.groundChanged(currentYard().points[sampleId]);
     if (fraction===1) {
       prep.washed=true;
       prep.washProgress=0;

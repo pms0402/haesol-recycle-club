@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=12";
-import {makePileField} from "./piles3d.js?v=7";
+import {makePileField} from "./piles3d.js?v=13";
 import {distanceToCell,shopSpot} from "./scatter.js?v=4";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
 import {articulateWorkArm,gripNozzle,poseWorkHand} from "./hands3d.js?v=12";
@@ -171,6 +171,8 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   let shopNear=false;
   let scanTarget;
   let scanLabel;
+  let scanX,scanZ;
+  let remainingByCell;
 
   function elevation(point) {
     return fields.get(point.cell)?.elevation(point) ?? point.y;
@@ -179,30 +181,32 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
   function updateFields() {
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-    visibleCells=[];
+    visibleCells.length=0;
     for (const cell of cells) {
       const distance=distanceToCell(cell,position.x,position.z);
       const visible=distance<=fieldDistance && frustum.intersectsBox(cell.bounds);
       const nearby=distance<5.9;
       let field=fields.get(cell.id);
+      const occupied=remainingByCell[cell.id]>0;
+      if (field && (!occupied || distance>fieldDistance+7)) {
+        field.dispose();
+        fields.delete(cell.id);
+        field=undefined;
+      }
       if (visible || nearby) {
-        if (!field) {
-          field=makePileField(room,cell);
+        if (!field && occupied) {
+          field=makePileField(room,cell,state.jobs);
           fields.set(cell.id,field);
-          renderer.shadowMap.needsUpdate=true;
         }
-        field.update(state.jobs,state.day,gripSequence?.isolated ?? gesture);
+        field?.update(state.jobs,gripSequence?.isolated ?? gesture);
         if (!cell.bins) {
           cell.bins=new THREE.Group();
           cell.bins.position.set(cell.x,0,cell.z);
           room.add(cell.bins);
           makeBins(cell.bins);
+          renderer.shadowMap.needsUpdate=true;
         }
-        if (nearby) visibleCells.push(cell);
-      } else if (field && distance>fieldDistance+7) {
-        field.dispose();
-        fields.delete(cell.id);
-        field=undefined;
+        if (nearby && field) visibleCells.push(cell);
       }
       if (field) field.group.visible=visible;
       if (cell.bins) cell.bins.visible=visible;
@@ -218,31 +222,34 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   function drawScanner() {
     const active=state.scanning && !paused;
-    let nearest;
-    let best=Infinity;
-    if (active) {
-      const closest=cells.map(cell=>({cell,distance:distanceToCell(cell,position.x,position.z)}))
+    let nearest=active ? scanTarget : undefined;
+    if (!active) {
+      scanX=scanZ=undefined;
+    } else if (scanX!==position.x || scanZ!==position.z) {
+      scanX=position.x;
+      scanZ=position.z;
+      nearest=undefined;
+      let best=Infinity;
+      const closest=cells.filter(cell=>remainingByCell[cell.id]>0)
+        .map(cell=>({cell,distance:distanceToCell(cell,scanX,scanZ)}))
         .sort((a,b)=>a.distance-b.distance);
       for (const {cell,distance} of closest) {
         if (distance>=best) break;
         for (const point of cell.points) {
           if (!state.jobs[point.type].stock[point.id]) continue;
-          const distance=Math.hypot(point.x-position.x,point.z-position.z);
+          const distance=Math.hypot(point.x-scanX,point.z-scanZ);
           if (distance>=best) continue;
           nearest=point;
           best=distance;
         }
       }
       if (scanTarget && state.jobs[scanTarget.type].stock[scanTarget.id]) {
-        const distance=Math.hypot(scanTarget.x-position.x,scanTarget.z-position.z);
-        if (distance<best+.30) {
-          nearest=scanTarget;
-          best=distance;
-        }
+        const distance=Math.hypot(scanTarget.x-scanX,scanTarget.z-scanZ);
+        if (distance<best+.30) nearest=scanTarget;
       }
     }
     scanTarget=nearest;
-    scanMarker.visible=Boolean(nearest && best<fieldDistance);
+    scanMarker.visible=Boolean(nearest && Math.hypot(nearest.x-position.x,nearest.z-position.z)<fieldDistance);
     if (!nearest) {
       if (scanLabel) onScan(undefined);
       scanLabel=undefined;
@@ -405,7 +412,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     let assistance;
     let closestAssist=Infinity;
     ray.set(camera.position,direction);
-    const targets=[...visibleCells.flatMap(cell=>cell.points),...fixtures];
+    const endX=position.x+direction.x*5.5;
+    const endZ=position.z+direction.z*5.5;
+    const targets=[...visibleCells.flatMap(cell=>fields.get(cell.id).candidates(position.x,position.z,endX,endZ)),...fixtures];
     for (const point of targets) {
       if (Math.abs(point.x-position.x)>6 || Math.abs(point.z-position.z)>6) continue;
       const job=state.jobs[point.type];
@@ -772,6 +781,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       path=[];
       destination=undefined;
       scanTarget=undefined;
+      scanX=scanZ=undefined;
+      remainingByCell=Uint16Array.from(cells,cell=>cell.points.reduce(
+        (alive,point)=>alive+next.jobs[point.type].stock[point.id],0));
       focus=undefined;
       pickupBurst=undefined;
       basketPieces=undefined;
@@ -1022,6 +1034,13 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
   return {
     update,
+    groundChanged(point,removed=false) {
+      fields.get(point.cell)?.invalidate(point);
+      if (removed) {
+        remainingByCell[point.cell]--;
+        scanX=scanZ=undefined;
+      }
+    },
     lockPointer,
     setDirection,
     bindGrip,

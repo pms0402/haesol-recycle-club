@@ -1,5 +1,5 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=13";
+import {createStage} from "./stage3d.js?v=14";
 import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";

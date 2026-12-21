@@ -570,9 +570,10 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const divided=state.slots>1 && loaded.length>0 && loaded.length<=state.slots;
     const reduced=reducedMotion.matches;
     const bulk=Boolean(held && state.load[held]>1);
-    const freeMovement=moving && !held && !gesture;
-    gait=mix(gait,freeMovement ? 1 : 0,reduced ? 1 : alpha*.72);
-    runWeight=mix(runWeight,running && freeMovement ? 1 : 0,reduced ? 1 : alpha*.62);
+    const handsFree=!held && !gesture;
+    const walkingFree=handsFree && moving && !reduced;
+    gait=mix(gait,walkingFree ? 1 : 0,reduced ? 1 : alpha*.72);
+    runWeight=mix(runWeight,walkingFree && running ? 1 : 0,reduced ? 1 : alpha*.62);
     lookSwayX=mix(lookSwayX,0,alpha*.28);
     lookSwayY=mix(lookSwayY,0,alpha*.28);
 
@@ -592,10 +593,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const swipe=gesture?.axis==="scrub" ? (gesture.sweep ?? 0)*.068 :
       gesture?.axis==="right" ? amount*.128 : gesture?.axis==="left" ? -amount*.061 : 0;
     const vertical=lift ? amount*.112 : lower ? -amount*.099 : 0;
+    // In the first-person view, relaxed arms hang below the shoulders.
     const resting=divided ? -.283 : held ? -.245 :
-      action ? -.225 : mix(-.351,mix(-.197,-.164,runWeight),gait);
-    hands.root.position.y=mix(hands.root.position.y,resting+vertical+displacement*.012+settle*.017+lookSwayY,alpha);
-    hands.root.position.x=mix(hands.root.position.x,stride*.013+swipe+lookSwayX,alpha);
+      action ? -.225 : mix(-.405,-.350,runWeight);
+    hands.root.position.y=mix(hands.root.position.y,resting+vertical+displacement*.005+settle*.017+lookSwayY,alpha);
+    hands.root.position.x=mix(hands.root.position.x,swipe+lookSwayX,alpha);
     hands.root.position.z=mix(hands.root.position.z,-.59-(action ? .085 : 0)-settle*.023,alpha);
     hands.held.position.y=mix(hands.held.position.y,.028-carrySway*.65-(releasedAction==="pickup" ? settle*.047 : 0),alpha);
     const tipTray=action==="drop" && (bulk || divided) ? amount*.49 : 0;
@@ -606,28 +608,40 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
       const {root:arm}=rig;
       const side=i===0 ? -1 : 1;
       const stroke=side*stride;
-      const recovery=reduced ? 0 : side*Math.cos(bob)*gait;
+      const aspect=clamp(handsCamera.aspect,.37,1);
+      if (handsFree) {
+        arm.position.x=mix(arm.position.x,side*mix(.336,.304,runWeight)*aspect,alpha);
+        arm.position.y=mix(arm.position.y,-.027+stroke*mix(.012,.026,runWeight),alpha);
+        arm.position.z=mix(arm.position.z,.100-stroke*mix(.068,.103,runWeight),alpha);
+        arm.rotation.x=mix(arm.rotation.x,mix(-.31,-.13,runWeight)+stroke*.11,alpha);
+        arm.rotation.y=mix(arm.rotation.y,side*.07,alpha);
+        arm.rotation.z=mix(arm.rotation.z,side*.17,alpha);
+        poseWorkHand(rig,side,{
+          curl:mix(.36,.55,runWeight),
+          spread:.14,
+          brace:.12,
+          wristPitch:-.06,
+          wristYaw:0,
+          palmRoll:side*.23,
+        },alpha);
+        continue;
+      }
       const carrying=Boolean(held);
       const working=Boolean(action);
       const support=wash && i===0;
       const operating=wash && i===1;
       const twoHands=press || action==="drop" || bulk || divided;
-      const separation=twoHands ? .185 : wash ? (operating ? .112 : .135) :
-        carrying || working ? (i===1 ? .118 : .204) : mix(.258,.222,gait);
-      const aspect=clamp(handsCamera.aspect,.37,1);
+      const separation=twoHands ? .185 : wash ? (operating ? .112 : .135) : (i===1 ? .118 : .204);
       const workingY=support ? -.039 : working && i===1 ? .014 : 0;
       const workingZ=working && !twoHands && i===1 ? -.042 : 0;
-      arm.position.x=mix(arm.position.x,(side*separation+recovery*.012)*aspect,alpha);
-      arm.position.y=mix(arm.position.y,-.031+workingY+stroke*mix(.032,.053,runWeight),alpha);
-      arm.position.z=mix(arm.position.z,.056+workingZ-stroke*mix(.047,.062,runWeight),alpha);
-      arm.rotation.x=mix(arm.rotation.x,-.06+stroke*mix(.19,.32,runWeight)
-        +(lift ? amount*.21 : lower ? -amount*.20 : 0),alpha);
-      const inward=twoHands ? .51 : working || carrying ? .41 : mix(.28,.48,runWeight);
-      arm.rotation.y=mix(arm.rotation.y,side*inward+recovery*.081,alpha);
-      arm.rotation.z=mix(arm.rotation.z,side*(.11+runWeight*.11)+stroke*.092,alpha);
+      arm.position.x=mix(arm.position.x,side*separation*aspect,alpha);
+      arm.position.y=mix(arm.position.y,-.031+workingY,alpha);
+      arm.position.z=mix(arm.position.z,.056+workingZ,alpha);
+      arm.rotation.x=mix(arm.rotation.x,-.06+(lift ? amount*.21 : lower ? -amount*.20 : 0),alpha);
+      arm.rotation.y=mix(arm.rotation.y,side*(twoHands ? .51 : .41),alpha);
+      arm.rotation.z=mix(arm.rotation.z,side*.11,alpha);
 
-      let curl=mix(.10,.59,runWeight)+stroke*.10;
-      if (carrying) curl=twoHands ? .56 : .38;
+      let curl=carrying ? (twoHands ? .56 : .38) : .10;
       if (action==="pickup") curl=.01+amount*.68;
       else if (action==="drop") curl=.61-amount*.56;
       else if (press) curl=.10+amount*.22;
@@ -636,12 +650,11 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
 
       poseWorkHand(rig,side,{
         curl,
-        spread:working ? (press || action==="pickup" ? 1.11-amount*.46 : .28) : mix(.91,.19,runWeight),
-        brace:carrying || working ? (press ? .24 : action==="pickup" ? amount*.72 : .73) : runWeight*.6,
-        wristPitch:(operating ? -.05 : working ? .23 : mix(.30,.13,runWeight))
-          +recovery*.13+settle*.10-(lower ? .15*amount : 0),
+        spread:working ? (press || action==="pickup" ? 1.11-amount*.46 : .28) : .91,
+        brace:press ? .24 : action==="pickup" ? amount*.72 : .73,
+        wristPitch:(operating ? -.05 : working ? .23 : .30)+settle*.10-(lower ? .15*amount : 0),
         wristYaw:turn && i===1 ? -amount*.42 : -swipe*.72,
-        palmRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0)+recovery*.16,
+        palmRoll:side*(twoHands ? -.24 : .19)+(turn && i===1 ? -.87*amount : 0),
       },alpha);
       if (operating) gripNozzle(rig,alpha);
     }

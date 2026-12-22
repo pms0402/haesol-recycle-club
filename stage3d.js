@@ -1,7 +1,8 @@
 import * as THREE from "./vendor/three.module.min.js";
-import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=12";
-import {makePileField} from "./piles3d.js?v=13";
-import {distanceToCell,shopSpot} from "./scatter.js?v=4";
+import {makeRoom,makeBins,makeHands,makeCollector,binSpots} from "./models3d.js?v=13";
+import {makePileField} from "./piles3d.js?v=14";
+import {distanceToCell,shopSpot} from "./scatter.js?v=5";
+import {floorHeightAt,startPlatform} from "./heap.js?v=1";
 import {reflectionMap,visualAssets,yardSky} from "./visuals3d.js?v=5";
 import {articulateWorkArm,gripNozzle,poseWorkHand} from "./hands3d.js?v=12";
 import {blendGripPose,carryGripPose,createGraspDisplay,floorGripPose,reachProgress,viewPose} from "./grasp3d.js?v=12";
@@ -11,7 +12,7 @@ import {showWaste} from "./waste3d.js?v=7";
 const eyeHeight=1.72;
 const walkSpeed=.00284;
 const runSpeed=.00483;
-const spawn={x:-2.40,z:3.62,yaw:-.028,pitch:-.365};
+const spawn={x:startPlatform.x,z:startPlatform.z,yaw:-.028,pitch:-.365};
 const clamp=THREE.MathUtils.clamp;
 const mix=THREE.MathUtils.lerp;
 const keyDirections={
@@ -178,7 +179,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     return fields.get(point.cell)?.elevation(point) ?? point.y;
   }
 
-  function updateFields() {
+  function updateFields(now) {
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     visibleCells.length=0;
@@ -198,7 +199,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
           field=makePileField(room,cell,state.jobs);
           fields.set(cell.id,field);
         }
-        field?.update(state.jobs,gripSequence?.isolated ?? gesture);
+        field?.update(state.jobs,gripSequence?.isolated ?? gesture,now,reducedMotion.matches);
         if (!cell.bins) {
           cell.bins=new THREE.Group();
           cell.bins.position.set(cell.x,0,cell.z);
@@ -346,8 +347,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const {minX,maxX,minZ,maxZ}=layout;
     if (x<minX+.55 || x>maxX-.55 || z<minZ+.55 || z>maxZ-.46) return false;
     const shop=x>3.22 && x<5.05 && z>-3.30 && z<-2.02;
-    return !shop && !layout.cells.some(cell=>
-      x>cell.x+3.78 && x<cell.x+4.87 && z>cell.z+.09 && z<cell.z+3.31);
+    if (shop || cells.some(cell=>x>cell.x+3.78 && x<cell.x+4.87 &&
+      z>cell.z+.09 && z<cell.z+3.31)) return false;
+    return !cells.some(cell=>distanceToCell(cell,x,z)<.64 && fields.get(cell.id)?.blocks(x,z,state.jobs));
   }
 
   function dimensionsOf(point) {
@@ -360,7 +362,7 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     const dz=point.z-position.z;
     const targetY=point.kind==="shop" ? 1.24 : point.kind==="bin" ? .53 : elevation(point)+dimensionsOf(point)[1]*.51;
     yaw=Math.atan2(dx,-dz);
-    pitch=Math.atan2(targetY-eyeHeight,Math.hypot(dx,dz));
+    pitch=Math.atan2(targetY-eyeHeight-floorHeightAt(position.x,position.z),Math.hypot(dx,dz));
   }
 
   function move(dt) {
@@ -742,9 +744,9 @@ export function createStage(canvas, {onFocus,onGrab,onDrag,onRelease,onPointerMo
     }
     const headBob=!reducedMotion.matches && moving ? Math.cos(bob*2)*(running ? .018 : .009) : 0;
     direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
-    camera.position.set(position.x,eyeHeight+headBob,position.z);
+    camera.position.set(position.x,eyeHeight+floorHeightAt(position.x,position.z)+headBob,position.z);
     camera.lookAt(camera.position.x+direction.x,camera.position.y+direction.y,camera.position.z+direction.z);
-    updateFields();
+    updateFields(now);
     findFocus();
     drawProps(now);
     drawScanner();

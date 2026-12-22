@@ -1,5 +1,5 @@
 import {makePlant,pendingPlant} from "./industry.js";
-import {robotDock} from "./scatter.js?v=4";
+import {robotDock} from "./scatter.js?v=5";
 
 export function makeJobs(layout) {
   return Object.fromEntries(Object.entries(layout.byType).map(([type,points])=>[type,{
@@ -17,18 +17,18 @@ export function extendJobs(jobs,oldLayout,layout) {
   }
 }
 
-export function makeStageJobs(layout, savedJobs, stockBits) {
+export function makeStageJobs(layout, savedJobs, stockBits, savedCount=layout.points.length) {
   // Stage IDs index one ground inventory shared by the material jobs.
   const stock=new Uint8Array(layout.points.length);
-  if (stockBits===undefined) stock.fill(1);
-  else {
+  stock.fill(1);
+  if (stockBits!==undefined) {
     const binary=atob(stockBits);
-    if (binary.length!==Math.ceil(stock.length/8)) throw new Error("Invalid yard save");
-    for (let id=0;id<stock.length;id++) stock[id]=(binary.charCodeAt(id>>3)>>(id&7))&1;
+    if (binary.length!==Math.ceil(savedCount/8)) throw new Error("Invalid yard save");
+    for (let id=0;id<savedCount;id++) stock[id]=(binary.charCodeAt(id>>3)>>(id&7))&1;
   }
   return Object.fromEntries(Object.entries(layout.byType).map(([type,points])=>[type,{
-    limit:points.length,left:points.length,ready:0,done:0,phase:0,progress:0,revision:0,
-    carried:[],prep:{},...savedJobs?.[type],stock,
+    ready:0,done:0,phase:0,progress:0,revision:0,carried:[],prep:{},...savedJobs?.[type],
+    limit:points.length,left:points.reduce((count,point)=>count+stock[point.id],0),stock,
   }]));
 }
 
@@ -47,7 +47,9 @@ export function combineWorkspaces(saved,layout) {
   const stock=jobs.paper.stock;
   // Cleared workspaces keep their original positions but start empty.
   stock.fill(0,0,cell.offset);
-  for (const point of cell.points) stock[point.id]=Number(Boolean(saved.jobs[point.type].stock[point.id-cell.offset]));
+  for (const point of cell.points) {
+    if (point.id<layout.legacyCount) stock[point.id]=Number(Boolean(saved.jobs[point.type].stock[point.id-cell.offset]));
+  }
   for (const [type,job] of Object.entries(jobs)) {
     const old=saved.jobs[type];
     job.done=(areaDeposited[type] ?? 0)+old.done;
@@ -63,7 +65,8 @@ export function combineWorkspaces(saved,layout) {
     bin:{x:oldLoad.bin.x+cell.x,z:oldLoad.bin.z+cell.z},
     pieces:oldLoad.pieces.map(id=>id+cell.offset)};
   const robotPark={x:robotDock.x+cell.x,z:robotDock.z+cell.z};
-  return {...progress,fieldVersion:4,jobs,robotLoad,robotPark};
+  return {...progress,fieldVersion:5,jobs,robotLoad,robotPark,awaitingBonus:false,
+    legacyCompletionDue:Boolean(progress.legacyCompletionDue || progress.awaitingBonus)};
 }
 
 export function migrateField(initial,saved,layout) {

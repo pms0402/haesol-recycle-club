@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
 import {makeWorkArm} from "./hands3d.js?v=12";
+import {startPlatform} from "./heap.js?v=1";
 
 const palette = new Map();
 const boxes = new Map();
@@ -159,6 +160,22 @@ function floorDrain(room,x,z) {
   for(let i=-4;i<=4;i++) box(drain,i*.055,.025,0,.024,.007,.29,"#9da69a",false);
 }
 
+function buildStartPlatform(room) {
+  const deck=startPlatform;
+  const color=surface("#434846",.87,.23);
+  bevel(room,deck.x,deck.height*.5,deck.z,deck.width,deck.height,deck.depth,color,.025);
+  const rampZ=deck.z-deck.depth*.5;
+  const ramp=box(room,deck.x,deck.height*.5-.018,rampZ-deck.rampLength*.5,deck.width,.038,
+    Math.hypot(deck.rampLength,deck.height),color);
+  ramp.rotation.x=-Math.atan2(deck.height,deck.rampLength);
+  for (const x of [-.47,.47]) {
+    box(room,deck.x+x*deck.width,deck.height+.006,deck.z,.048,.012,deck.depth,"#c09b50",false);
+  }
+  for (let i=0;i<8;i++) {
+    box(room,deck.x,deck.height+.007,deck.z-.36+i*.101,deck.width*.78,.009,.017,"#777e79",false);
+  }
+}
+
 export function makeRoom(parent, zone, layout) {
   const room=group(parent);
   const yard=yards[zone];
@@ -184,6 +201,7 @@ export function makeRoom(parent, zone, layout) {
     bumpMap:repeatForYard(pavingRelief()),bumpScale:.013,roughness:.89});
   const floor=mesh(room,new THREE.PlaneGeometry(width,depth),floorSurface,centerX,.004,centerZ,false);
   floor.rotation.x=-Math.PI/2;
+  buildStartPlatform(room);
   floorDrain(room,4.92,3.51);
   floorDrain(room,-5.36,-1.1);
 
@@ -295,6 +313,14 @@ export function makeCollector(parent) {
 }
 
 export function makeBins(parent) {
+  const counter=group(parent,4.79,0,1.70);
+  counter.rotation.y=-Math.PI/2;
+  for (const x of [-1.47,1.47]) {
+    box(counter,x,1.05,0,.08,2.10,.08,"#4c524c");
+  }
+  bevel(counter,0,2.12,.07,3.12,.15,.79,"#555a50",.028);
+  bevel(counter,0,1.91,.45,2.60,.39,.09,"#343d37",.028);
+  placard(counter,0,1.91,.502,2.44,.33,"재활용품 판매소","#ded3ae","#2f3630");
   const colors = {
     paper:["#a57736","#d7a94f","#f5e4ae","종이","PAPER"],
     plastic:["#318078","#60a89e","#d9f0dc","페트","PET"],

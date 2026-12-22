@@ -1,4 +1,5 @@
 import {modelScale,wasteByType,wasteDimensions} from "./waste.js";
+import {packCell} from "./heap.js?v=1";
 
 const materials=["paper","plastic","metal"];
 const marks=[
@@ -152,23 +153,38 @@ export function yardMap(zone) {
   const rows=Math.ceil(count/columns);
   const points=[];
   const byType=Object.fromEntries(materials.map(type=>[type,[]]));
-  const cells=Array.from({length:count},(_,id)=>{
+  const legacyCount=yardTotals[zone];
+  let nextExtra=legacyCount;
+  const cells=Array.from({length:columns*rows},(_,id)=>{
     const x=id%columns*tileWidth;
     const z=-Math.floor(id/columns)*tileDepth;
-    const offset=points.length;
-    const tile=yardLayout(zone,id);
-    const placed=tile.points.map(point=>{
-      const placedPoint={...point,id:offset+point.id,cell:id,x:point.x+x,z:point.z+z,
-        standX:point.standX+x,standZ:point.standZ+z,
-        stack:point.stack===undefined ? undefined : point.stack+offset};
-      byType[point.type].push(placedPoint);
-      return placedPoint;
-    });
-    points.push(...placed);
+    const offset=id<count ? Math.floor(legacyCount/count)*id+Math.min(id,legacyCount%count) : nextExtra;
+    const original=id<count ? yardLayout(zone,id).points : [];
+    const random=randomFrom(28731+zone*733+id*503);
+    const placed=original.map(point=>({...point,id:offset+point.id,cell:id}));
+    const added=original.length ? (zone===0 ? 600 : 400) : 1350;
+    for (let extra=0;extra<added;extra++) {
+      const type=materials[Math.floor(random()*materials.length)];
+      const variants=wasteByType[type];
+      const variant=variants[Math.floor(random()*variants.length)].id;
+      const size=.46+random()*.48;
+      placed.push({id:nextExtra++,cell:id,kind:"work",type,variant,
+        scale:modelScale(variant,size),loose:size<.57,dirty:type!=="paper" && random()<.07,
+        angle:random()*6.2832,reach:2.12});
+    }
+    packCell(placed,random,id===0);
+    for (const point of placed) {
+      point.x+=x;
+      point.z+=z;
+      point.standX+=x;
+      point.standZ+=z;
+      points[point.id]=point;
+      byType[point.type].push(point);
+    }
     return {id,x,z,offset,points:placed,minX:x-6.8,maxX:x+6.8,minZ:z-9.8,maxZ:z+4.4};
   });
-  const entrance=yardLayout(zone,0).entrance.map(point=>points[point.id]);
-  lastMap={zone,points,byType,entrance,cells,minX:-6.8,maxX:(columns-1)*tileWidth+6.8,
+  const entrance=cells[0].points.filter(point=>point.z>=1.65 && point.x<.2);
+  lastMap={zone,points,byType,entrance,cells,legacyCount,minX:-6.8,maxX:(columns-1)*tileWidth+6.8,
     minZ:-(rows-1)*tileDepth-9.8,maxZ:4.4};
   return lastMap;
 }

@@ -1,13 +1,13 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=14";
-import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap,yardTotals} from "./scatter.js?v=4";
+import {createStage} from "./stage3d.js?v=15";
+import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap} from "./scatter.js?v=5";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=12";
+import {binSpots} from "./models3d.js?v=13";
 import {setupUpdates} from "./updates.js?v=6";
-import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=4";
+import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=5";
 
 const $ = (id) => document.getElementById(id);
 const types = Object.keys(materials);
@@ -62,20 +62,26 @@ function stepsFor(point) {
 
 function zone(day) { return Math.min(day - 1, locations.length - 1); }
 
-const saveKey="recycle-club-v4";
+const saveKey="recycle-club-v5";
+const previousSaveKey="recycle-club-v4";
 const legacySaveKey="recycle-club-v1";
 function load() {
   const initial={day:1,money:0,sound:false,levels:{},gear:0,totalSorted:0,washCount:0,
-    charges:{},cooldowns:{},fieldVersion:4,plant:makePlant(),awaitingBonus:false,
+    charges:{},cooldowns:{},fieldVersion:5,plant:makePlant(),awaitingBonus:false,
     automationEnabled:true,robotLoad:null,robotPark:null};
   try {
-    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(legacySaveKey));
+    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(previousSaveKey) ?? localStorage.getItem(legacySaveKey));
     if (data?.jobs) {
       const area=zone(data.day);
       const layout=yardMap(area);
-      if (data.fieldVersion===4) {
+      if (data.fieldVersion===4 || data.fieldVersion===5) {
         const {stockBits,...saved}=data;
-        return {...initial,...saved,jobs:makeStageJobs(layout,saved.jobs,stockBits)};
+        const migrating=data.fieldVersion===4;
+        const savedCount=migrating ? layout.legacyCount : layout.points.length;
+        const jobs=makeStageJobs(layout,saved.jobs,stockBits,savedCount);
+        return {...initial,...saved,fieldVersion:5,jobs,
+          awaitingBonus:!migrating && saved.awaitingBonus,
+          legacyCompletionDue:Boolean(saved.legacyCompletionDue || (migrating && saved.awaitingBonus))};
       }
       if (data.section!==undefined) return combineWorkspaces({...initial,...data},layout);
       const oldLayout=yardLayout(area);
@@ -357,7 +363,7 @@ function allDone() {
 function settledPercent() {
   const pending=pendingPlant(state.plant);
   const settled=types.reduce((count,type)=>count+areaDone(type)-(pending[type] ?? 0),0);
-  return 100*settled/yardTotals[zone(state.day)];
+  return 100*settled/currentYard().points.length;
 }
 
 const checkpointAward=index=>5*Math.round(currentPlace().bonus*checkpointRates[index]/5);
@@ -1154,7 +1160,7 @@ function render() {
   $("sound").setAttribute("aria-pressed", state.sound);
   $("sound").setAttribute("aria-label",state.sound ? "소리 끄기" : "소리 켜기");
   const done=types.reduce((count,type)=>count+areaDone(type),0);
-  const total=yardTotals[zone(state.day)];
+  const total=currentYard().points.length;
   for (const [type,item] of Object.entries(materials)) {
     const job = state.jobs[type];
     const button = refs.materials[type];

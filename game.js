@@ -1,13 +1,13 @@
 import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=15";
-import {distanceToCell,nearbyPoints,robotDock,yardLayout,yardMap} from "./scatter.js?v=5";
+import {createStage} from "./stage3d.js?v=16";
+import {closestCells,nearbyPoints,robotDock,yardLayout,yardMap} from "./scatter.js?v=6";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
 import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
-import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js";
+import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js?v=2";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=13";
+import {binSpots} from "./models3d.js?v=14";
 import {setupUpdates} from "./updates.js?v=6";
-import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=5";
+import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=6";
 
 const $ = (id) => document.getElementById(id);
 const types = Object.keys(materials);
@@ -62,24 +62,27 @@ function stepsFor(point) {
 
 function zone(day) { return Math.min(day - 1, locations.length - 1); }
 
-const saveKey="recycle-club-v5";
-const previousSaveKey="recycle-club-v4";
+const saveKey="recycle-club-v6";
+const previousSaveKey="recycle-club-v5";
+const expandedSaveKey="recycle-club-v4";
 const legacySaveKey="recycle-club-v1";
 function load() {
   const initial={day:1,money:0,sound:false,levels:{},gear:0,totalSorted:0,washCount:0,
-    charges:{},cooldowns:{},fieldVersion:5,plant:makePlant(),awaitingBonus:false,
+    charges:{},cooldowns:{},fieldVersion:6,plant:makePlant(),awaitingBonus:false,
     automationEnabled:true,robotLoad:null,robotPark:null};
   try {
-    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(previousSaveKey) ?? localStorage.getItem(legacySaveKey));
+    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(previousSaveKey) ??
+      localStorage.getItem(expandedSaveKey) ?? localStorage.getItem(legacySaveKey));
     if (data?.jobs) {
       const area=zone(data.day);
       const layout=yardMap(area);
-      if (data.fieldVersion===4 || data.fieldVersion===5) {
+      if (data.fieldVersion>=4 && data.fieldVersion<=6) {
         const {stockBits,...saved}=data;
-        const migrating=data.fieldVersion===4;
-        const savedCount=migrating ? layout.legacyCount : layout.points.length;
+        const migrating=data.fieldVersion<6;
+        const savedCount=data.fieldVersion===4 ? layout.legacyCount :
+          data.fieldVersion===5 ? layout.previousCount : layout.total;
         const jobs=makeStageJobs(layout,saved.jobs,stockBits,savedCount);
-        return {...initial,...saved,fieldVersion:5,jobs,
+        return {...initial,...saved,fieldVersion:6,jobs,
           awaitingBonus:!migrating && saved.awaitingBonus,
           legacyCompletionDue:Boolean(saved.legacyCompletionDue || (migrating && saved.awaitingBonus))};
       }
@@ -132,8 +135,8 @@ function cleanupCounts() {
   const layout=currentYard();
   const remaining=point=>Boolean(state.jobs[point.type].stock[point.id]);
   const entrance=layout.entrance.filter(point=>!remaining(point)).length;
-  const visible=layout.points.length-types.reduce((count,type)=>count+state.jobs[type].left,0);
-  return {entrance,entranceTotal:layout.entrance.length,visible,total:layout.points.length};
+  const visible=layout.total-types.reduce((count,type)=>count+state.jobs[type].left,0);
+  return {entrance,entranceTotal:layout.entrance.length,visible,total:layout.total};
 }
 let selected = types.find((type) => state.jobs[type].left || state.jobs[type].ready) ?? "paper";
 let completion;
@@ -244,8 +247,19 @@ function processFallback(type=selected,distance=0) {
 function fallbackPieces(type) {
   const job=state.jobs[type];
   const layout=currentYard();
-  const available=layout.byType[type].filter(point=>job.stock[point.id]);
-  return selectPieces(available,spaceFor(type),volumeLimit()-carriedVolume(state,layout),!occupiedSlots(state).length);
+  const limit=spaceFor(type);
+  if (!job.left || !limit) return [];
+  function* available() {
+    let visited=0;
+    for (const {cell} of closestCells(layout,robotDock.x,robotDock.z)) {
+      if (!layout.countCellStock(cell,job.stock,type)) continue;
+      for (const point of layout.pointsIn(cell.id)) {
+        if (point.type===type && job.stock[point.id]) yield point;
+      }
+      if (++visited===4) return;
+    }
+  }
+  return selectPieces(available(),limit,volumeLimit()-carriedVolume(state,layout),!occupiedSlots(state).length);
 }
 
 function takeFromGround(type,pieces,cart=true) {
@@ -267,7 +281,7 @@ function takeFromGround(type,pieces,cart=true) {
 function collectDebris(type,id) {
   const job=state.jobs[type];
   const layout=currentYard();
-  const point=layout.points[id];
+  const point=layout.point(id);
   if (!point || !job.stock[id] || !canCarry(point)) return;
   const before=cleanupCounts();
   const batch=handBatch();
@@ -316,7 +330,7 @@ function rewardCleanup(before,after) {
 function applyProgress(type,value,id) {
   const job=state.jobs[type];
   const working=stage ? {...job.prep[id]} : job;
-  const steps=stage ? stepsFor(currentYard().points[id]) : stages[type];
+  const steps=stage ? stepsFor(currentYard().point(id)) : stages[type];
   const phase=Math.min(working.phase ?? 0,steps.length-1);
   const step=steps[phase];
   working.phase=phase;
@@ -331,7 +345,7 @@ function applyProgress(type,value,id) {
     if (finished) working.prepared=true;
     job.prep[id]=working;
     job.revision++;
-    stage.groundChanged(currentYard().points[id]);
+    stage.groundChanged(currentYard().point(id));
     if (finished) {
       collectDebris(type,id);
       return;
@@ -363,7 +377,7 @@ function allDone() {
 function settledPercent() {
   const pending=pendingPlant(state.plant);
   const settled=types.reduce((count,type)=>count+areaDone(type)-(pending[type] ?? 0),0);
-  return 100*settled/currentYard().points.length;
+  return 100*settled/currentYard().total;
 }
 
 const checkpointAward=index=>5*Math.round(currentPlace().bonus*checkpointRates[index]/5);
@@ -453,7 +467,7 @@ function runRobot(now) {
     const trip=robotPlan;
     robotPlan=undefined;
     const layout=currentYard();
-    const pieces=trip.pieces.map(id=>layout.points[id]).filter(canRobotCollect);
+    const pieces=trip.pieces.map(id=>layout.point(id)).filter(canRobotCollect);
     if (!pieces.length) {
       robotDue=now+650;
       return true;
@@ -472,11 +486,10 @@ function runRobot(now) {
   let point;
   let earliest=Infinity;
   const dock=state.robotPark ?? robotDock;
-  const nearbyCells=layout.cells.map(cell=>({cell,distance:distanceToCell(cell,dock.x,dock.z)}))
-    .sort((a,b)=>a.distance-b.distance);
-  for (const {cell,distance} of nearbyCells) {
+  for (const {cell,distance} of closestCells(layout,dock.x,dock.z)) {
     if (distance*215>=earliest) break;
-    for (const candidate of cell.points) {
+    if (!layout.countCellStock(cell,state.jobs.paper.stock)) continue;
+    for (const candidate of layout.pointsIn(cell.id)) {
       if (!canRobotCollect(candidate)) continue;
       const time=travelTime(candidate,dock)+robotWorkTime(candidate,level);
       if (time>=earliest) continue;
@@ -646,25 +659,6 @@ function enterFullscreen(toggle=false) {
   } catch { /* The viewport layout also works without browser fullscreen. */ }
 }
 
-function nextZone() {
-  if (!allDone() || $("workshop").open) return;
-  if ($("recap").open) $("recap").close();
-  state.day++;
-  state.zoneRewards=newZoneRewards();
-  state.jobs=makeStageJobs(currentYard());
-  state.robotPark=null;
-  scanning=false;
-  robotPlan=undefined;
-  resetAutomation(Date.now());
-  completion=undefined;
-  selected="paper";
-  save();
-  render();
-  updateAim();
-  $("location").scrollIntoView({block:"nearest"});
-  announce(number(state.day)+"구역에 도착했어요.");
-}
-
 function renderExit(remaining,finished) {
   const readyToUnload=types.reduce((count,type)=>count+ready(type),state.robotLoad?.quantity ?? 0);
   let status="배출·정산 완료";
@@ -698,12 +692,12 @@ function openRecap() {
     if (color) group.style.setProperty("--material-color",color);
     return group;
   };
-  $("recap-location").textContent=number(state.day)+"구역 · "+currentPlace().name;
+  $("recap-location").textContent=currentPlace().name;
   $("recap-materials").replaceChildren(...types.map(type=>row(materials[type].name,number(areaDone(type))+"개",materials[type].color)));
   const {recycling,priorSettled,entrance,checkpoints,completion}=state.zoneRewards;
   const rewards=[row(priorSettled ? "업데이트 후 재활용 정산" : "재활용 정산",number(recycling)+" P")];
   if (entrance) rewards.push(row("입구 정리", "+"+number(entrance)+" P"));
-  if (checkpoints) rewards.push(row("단계별 정산 보너스", "+"+number(checkpoints)+" P"));
+  if (checkpoints) rewards.push(row("진행 보너스", "+"+number(checkpoints)+" P"));
   if (completion) rewards.push(row("구역 완료", "+"+number(completion)+" P"));
   const total=row(priorSettled ? "업데이트 후 정산 합계" : "구역 정산 합계",number(recycling+entrance+checkpoints+completion)+" P");
   total.className="recap-total";
@@ -848,7 +842,7 @@ function endGrip(cancel=false) {
     const prep=job.prep[sampleId] ?? (job.prep[sampleId]={});
     prep.washProgress=fraction;
     job.revision++;
-    stage?.groundChanged(currentYard().points[sampleId]);
+    stage?.groundChanged(currentYard().point(sampleId));
     if (fraction===1) {
       prep.washed=true;
       prep.washProgress=0;
@@ -1110,9 +1104,7 @@ $("scan-toggle").addEventListener("click",toggleScanner);
 $("recap").addEventListener("keydown",event=>{
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key==="1") $("recap").close("stay");
-  if (event.key==="2") $("recap-next").click();
 });
-$("recap-next").addEventListener("click",nextZone);
 $("recap").addEventListener("close",()=>stage?.pause(false));
 setInterval(renderSkills,700);
 window.addEventListener("keydown",event=>{
@@ -1143,7 +1135,7 @@ function render() {
   $("area").textContent = place.area;
   $("location").textContent = place.name;
   $("subtitle").textContent = place.subtitle;
-  $("day").textContent=number(state.day)+"구역";
+  $("day").textContent="전체 현장";
   $("balance").textContent=number(state.money);
   $("workshop-money").textContent=number(state.money)+" P";
   $("machine-name").textContent=machine().name;
@@ -1160,7 +1152,7 @@ function render() {
   $("sound").setAttribute("aria-pressed", state.sound);
   $("sound").setAttribute("aria-label",state.sound ? "소리 끄기" : "소리 켜기");
   const done=types.reduce((count,type)=>count+areaDone(type),0);
-  const total=currentYard().points.length;
+  const total=currentYard().total;
   for (const [type,item] of Object.entries(materials)) {
     const job = state.jobs[type];
     const button = refs.materials[type];
@@ -1203,7 +1195,7 @@ function render() {
   $("hud-cleanup").textContent=clean.visible===clean.total ? "구역 바닥 정리 완료" :
     "바닥 정리 "+number(clean.visible)+" / "+number(clean.total)+"개";
   const percent=clean.total ? clean.visible/clean.total*100 : 100;
-  $("field-percent").textContent=Math.floor(percent)+"%";
+  $("field-percent").textContent=Number(percent.toFixed(4))+"%";
   $("hud-cleanup-fill").style.width=percent+"%";
   $("hud-review").hidden=clean.visible!==clean.total;
   $("hud-entrance").textContent=clean.entrance===clean.entranceTotal ? "✓ 입구 정리 완료" :
@@ -1238,7 +1230,7 @@ function renderAction(finished=allDone()) {
     button="정산표 열기";
   } else if (allDelivered()) {
     title="재활용 처리 중";
-    hint="마지막 묶음이 정산되면 이동할 수 있어요.";
+    hint="마지막 묶음이 정산되면 정산표가 열려요.";
     button="정산 대기";
   } else if (!stage && !fallbackPieces(selected).length) {
     const loadType=carried ?? selected;

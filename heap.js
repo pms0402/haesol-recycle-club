@@ -2,7 +2,7 @@ import {compressible,wasteDimensions} from "./waste.js";
 
 const ground=.012;
 const bucketSize=.45;
-const piles=[
+export const heapFootprints=[
   [-3.58,.48,1.71,1.39,1.18], [1.62,.19,1.49,1.38,1.34],
   [-3.63,-1.98,1.71,1.32,1.47], [1.61,-2.25,1.49,1.33,1.55],
   [-3.71,-4.51,1.62,1.40,1.58], [1.61,-4.77,1.49,1.42,1.67],
@@ -49,7 +49,7 @@ export function packCell(points,random,hasPlatform) {
     let placement;
     let best=Infinity;
     for (let attempt=0;attempt<18;attempt++) {
-      const pile=piles[(index+(attempt>=12 ? attempt : 0))%piles.length];
+      const pile=heapFootprints[(index+(attempt>=12 ? attempt : 0))%heapFootprints.length];
       const [centerX,centerZ,radiusX,radiusZ,peak]=pile;
       const radius=random()**.82;
       const angle=random()*Math.PI*2;

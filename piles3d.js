@@ -3,7 +3,7 @@ import {shadowTexture,texture} from "./visuals3d.js?v=5";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {wasteProgress} from "./waste3d.js?v=7";
 import {pileRecipe} from "./pile-geometry.js?v=13";
-import {settleCell,wasteBlocks} from "./heap.js?v=1";
+import {settleCell,wasteBlocks} from "./heap.js?v=2";
 
 const dummy=new THREE.Object3D();
 const blobDummy=new THREE.Object3D();

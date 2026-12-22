@@ -21,7 +21,7 @@ export function availableSpace(state,type,batch,baseCapacity) {
 
 export function carriedVolume(state,layout) {
   return materials.reduce((total,type)=>total+state.jobs[type].carried.reduce((volume,id)=>
-    volume+wasteVolume(layout.points[id],true),0),0);
+    volume+wasteVolume(layout.point(id),true),0),0);
 }
 
 export function selectPieces(candidates,limit,volume,allowOversize=false) {

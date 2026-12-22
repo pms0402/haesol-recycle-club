@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="immersive.css">
   <link rel="stylesheet" href="updates.css?v=6">
-  <script type="module" src="game.js?v=15"></script>
+  <script type="module" src="game.js?v=16"></script>
 </head>
 <body>
   <header class="top">
@@ -100,8 +100,7 @@
               <dl id="recap-points" class="recap-points"></dl>
             </div>
             <form method="dialog" class="recap-actions">
-              <button type="submit" value="stay">1 · 현장에 남기</button>
-              <button type="button" id="recap-next">2 · 다음 구역 →</button>
+              <button type="submit" value="stay">현장으로</button>
             </form>
           </dialog>
           <dialog id="updates" class="updates" aria-labelledby="updates-title">
@@ -188,7 +187,7 @@
       </section>
       <aside class="side">
         <section class="card goal" aria-labelledby="goal-title">
-          <div class="card-heading"><h2 id="goal-title">이 구역의 재활용품</h2><span id="day" class="day">1구역</span></div>
+          <div class="card-heading"><h2 id="goal-title">이 구역의 재활용품</h2><span id="day" class="day">전체 현장</span></div>
           <div class="goal-total"><strong id="done">0</strong><span id="total"></span></div>
           <div id="progress" class="progress" role="progressbar" aria-label="구역 정리 진행도" aria-valuemin="0" aria-valuenow="0"><div id="progress-fill"></div></div>
           <div class="counts" id="counts"></div>

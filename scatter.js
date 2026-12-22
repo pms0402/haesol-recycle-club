@@ -1,5 +1,5 @@
 import {modelScale,wasteByType,wasteDimensions} from "./waste.js";
-import {packCell} from "./heap.js?v=1";
+import {packCell} from "./heap.js?v=2";
 
 const materials=["paper","plastic","metal"];
 const marks=[
@@ -144,48 +144,139 @@ export const shopSpot={id:"shop",kind:"shop",type:"shop",x:4.14,z:-2.65,y:0,stan
 
 const tileWidth=13.6;
 const tileDepth=14.2;
+const mapColumns=32;
+const mapRows=32;
+const itemTotal=1_000_000;
+const detailCacheLimit=24;
 let lastMap;
+
+function extraPiece(id,type,random) {
+  const variants=wasteByType[type];
+  const variant=variants[Math.floor(random()*variants.length)].id;
+  const size=.46+random()*.48;
+  return {id,kind:"work",type,variant,scale:modelScale(variant,size),loose:size<.57,
+    dirty:type!=="paper" && random()<.07,angle:random()*6.2832,reach:2.12};
+}
+
+function cellExtras(cell,zone,visit) {
+  const random=randomFrom(28731+zone*733+cell.id*503);
+  for (let i=0;i<cell.extraCount;i++) {
+    const type=cell.preserve ? materials[Math.floor(random()*materials.length)] : materials[(i+cell.id+zone)%materials.length];
+    visit(extraPiece(cell.extraOffset+i,type,random));
+  }
+  return random;
+}
 
 export function yardMap(zone) {
   if (lastMap?.zone===zone) return lastMap;
-  const count=yardSections(zone);
-  const columns=Math.ceil(Math.sqrt(count));
-  const rows=Math.ceil(count/columns);
-  const points=[];
-  const byType=Object.fromEntries(materials.map(type=>[type,[]]));
   const legacyCount=yardTotals[zone];
-  let nextExtra=legacyCount;
-  const cells=Array.from({length:columns*rows},(_,id)=>{
-    const x=id%columns*tileWidth;
-    const z=-Math.floor(id/columns)*tileDepth;
-    const offset=id<count ? Math.floor(legacyCount/count)*id+Math.min(id,legacyCount%count) : nextExtra;
-    const original=id<count ? yardLayout(zone,id).points : [];
-    const random=randomFrom(28731+zone*733+id*503);
-    const placed=original.map(point=>({...point,id:offset+point.id,cell:id}));
-    const added=original.length ? (zone===0 ? 600 : 400) : 1350;
-    for (let extra=0;extra<added;extra++) {
-      const type=materials[Math.floor(random()*materials.length)];
-      const variants=wasteByType[type];
-      const variant=variants[Math.floor(random()*variants.length)].id;
-      const size=.46+random()*.48;
-      placed.push({id:nextExtra++,cell:id,kind:"work",type,variant,
-        scale:modelScale(variant,size),loose:size<.57,dirty:type!=="paper" && random()<.07,
-        angle:random()*6.2832,reach:2.12});
+  const legacySections=yardSections(zone);
+  const oldColumns=Math.ceil(Math.sqrt(legacySections));
+  const oldRows=Math.ceil(legacySections/oldColumns);
+  const oldCellCount=oldRows*oldColumns;
+  const cells=[];
+  const grid=new Array(mapColumns*mapRows);
+  const typeCodes=new Uint8Array(itemTotal);
+  const cellIds=new Uint16Array(itemTotal);
+  const limits=Object.fromEntries(materials.map(type=>[type,0]));
+  const cache=new Map();
+
+  function addCell(column,row,offset,originalCount,extraOffset,extraCount,preserve) {
+    const id=cells.length;
+    const x=column*tileWidth;
+    const z=-row*tileDepth;
+    const cell={id,column,row,x,z,offset,originalCount,extraOffset,extraCount,preserve,count:originalCount+extraCount,
+      minX:x-6.8,maxX:x+6.8,minZ:z-9.8,maxZ:z+4.4};
+    cells.push(cell);
+    grid[row*mapColumns+column]=cell;
+    cellIds.fill(id,offset,offset+originalCount);
+    cellIds.fill(id,extraOffset,extraOffset+extraCount);
+    return cell;
+  }
+
+  function setType(id,type) {
+    typeCodes[id]=materials.indexOf(type);
+    limits[type]++;
+  }
+
+  let nextId=legacyCount;
+  let baseOffset=0;
+  // Keep the IDs and positions of every piece in existing saves.
+  for (let id=0;id<oldCellCount;id++) {
+    const original=id<legacySections ? yardLayout(zone,id).points : [];
+    const extraCount=original.length ? (zone===0 ? 600 : 400) : 1350;
+    const cell=addCell(id%oldColumns,Math.floor(id/oldColumns),baseOffset,original.length,nextId,extraCount,true);
+    for (const point of original) setType(cell.offset+point.id,point.type);
+    cellExtras(cell,zone,point=>setType(point.id,point.type));
+    baseOffset+=original.length;
+    nextId+=extraCount;
+  }
+  const previousCount=nextId;
+  const newCellCount=grid.length-oldCellCount;
+  const perCell=Math.floor((itemTotal-previousCount)/newCellCount);
+  const remainder=(itemTotal-previousCount)%newCellCount;
+  let added=0;
+  for (let row=0;row<mapRows;row++) {
+    for (let column=0;column<mapColumns;column++) {
+      if (grid[row*mapColumns+column]) continue;
+      const count=perCell+Number(added++<remainder);
+      const cell=addCell(column,row,nextId,0,nextId,count,false);
+      for (let i=0;i<count;i++) setType(nextId+i,materials[(i+cell.id+zone)%materials.length]);
+      nextId+=count;
     }
-    packCell(placed,random,id===0);
-    for (const point of placed) {
-      point.x+=x;
-      point.z+=z;
-      point.standX+=x;
-      point.standZ+=z;
-      points[point.id]=point;
-      byType[point.type].push(point);
+  }
+
+  function pointsIn(id) {
+    const cached=cache.get(id);
+    if (cached) {
+      cache.delete(id);
+      cache.set(id,cached);
+      return cached;
     }
-    return {id,x,z,offset,points:placed,minX:x-6.8,maxX:x+6.8,minZ:z-9.8,maxZ:z+4.4};
-  });
-  const entrance=cells[0].points.filter(point=>point.z>=1.65 && point.x<.2);
-  lastMap={zone,points,byType,entrance,cells,legacyCount,minX:-6.8,maxX:(columns-1)*tileWidth+6.8,
-    minZ:-(rows-1)*tileDepth-9.8,maxZ:4.4};
+    const cell=cells[id];
+    const points=cell.originalCount ? yardLayout(zone,id).points.map(point=>({...point,id:cell.offset+point.id})) : [];
+    const random=cellExtras(cell,zone,point=>points.push(point));
+    packCell(points,random,id===0);
+    for (const point of points) {
+      point.cell=id;
+      point.x+=cell.x;
+      point.z+=cell.z;
+      point.standX+=cell.x;
+      point.standZ+=cell.z;
+    }
+    if (cache.size===detailCacheLimit) cache.delete(cache.keys().next().value);
+    cache.set(id,points);
+    return points;
+  }
+
+  function point(id) {
+    if (!Number.isInteger(id) || id<0 || id>=itemTotal) return undefined;
+    const cell=cells[cellIds[id]];
+    const index=id<legacyCount ? id-cell.offset : cell.originalCount+id-cell.extraOffset;
+    return pointsIn(cell.id)[index];
+  }
+
+  function countCellStock(cell,stock,type) {
+    let count=0;
+    const code=type===undefined ? -1 : materials.indexOf(type);
+    for (let id=cell.offset;id<cell.offset+cell.originalCount;id++) {
+      if (code<0 || typeCodes[id]===code) count+=stock[id];
+    }
+    for (let id=cell.extraOffset;id<cell.extraOffset+cell.extraCount;id++) {
+      if (code<0 || typeCodes[id]===code) count+=stock[id];
+    }
+    return count;
+  }
+
+  function stockCounts(stock) {
+    const counts=[0,0,0];
+    for (let id=0;id<itemTotal;id++) counts[typeCodes[id]]+=stock[id];
+    return Object.fromEntries(materials.map((type,i)=>[type,counts[i]]));
+  }
+
+  const entrance=pointsIn(0).filter(point=>point.z>=1.65 && point.x<.2);
+  lastMap={zone,total:itemTotal,limits,entrance,cells,grid,legacyCount,previousCount,pointsIn,point,countCellStock,stockCounts,
+    minX:-6.8,maxX:(mapColumns-1)*tileWidth+6.8,minZ:-(mapRows-1)*tileDepth-9.8,maxZ:4.4};
   return lastMap;
 }
 
@@ -193,6 +284,25 @@ export function distanceToCell(cell,x,z) {
   return Math.hypot(Math.max(cell.minX-x,0,x-cell.maxX),Math.max(cell.minZ-z,0,z-cell.maxZ));
 }
 
+export function cellsNear(layout,x,z,radius) {
+  const cells=[];
+  const fromX=Math.max(0,Math.floor((x-radius+6.8)/tileWidth));
+  const toX=Math.min(mapColumns-1,Math.floor((x+radius+6.8)/tileWidth));
+  const fromZ=Math.max(0,Math.floor((4.4-z-radius)/tileDepth));
+  const toZ=Math.min(mapRows-1,Math.floor((4.4-z+radius)/tileDepth));
+  for (let row=fromZ;row<=toZ;row++) {
+    for (let column=fromX;column<=toX;column++) cells.push(layout.grid[row*mapColumns+column]);
+  }
+  return cells;
+}
+
 export function nearbyPoints(layout,x,z,radius) {
-  return layout.cells.filter(cell=>distanceToCell(cell,x,z)<radius).flatMap(cell=>cell.points);
+  return cellsNear(layout,x,z,radius).filter(cell=>distanceToCell(cell,x,z)<radius)
+    .flatMap(cell=>layout.pointsIn(cell.id));
+}
+
+export function* closestCells(layout,x,z) {
+  const ordered=layout.cells.map(cell=>({cell,distance:distanceToCell(cell,x,z)}));
+  ordered.sort((a,b)=>a.distance-b.distance);
+  yield* ordered;
 }

@@ -7,7 +7,16 @@ export const machines=[
   ["고속 선별기",32,200,1500],["자동 선별기",36,235,1720],
 ].map(([name,capacity,litres,cost])=>({name,capacity,volume:litres*1000,cost}));
 
+export const workTools={
+  grabber:{name:"집게",key:"1",upgrade:"grabberReach"},
+  rake:{name:"갈퀴",key:"2",upgrade:"rakeHeads"},
+  sprayer:{name:"분사기",key:"3",upgrade:"sprayerPump"},
+};
+
 export const upgrades={
+  grabberReach:{name:"집게 연장대",icon:"reach",description:"집게를 들었을 때 추가되는 손 닿는 거리",values:[.45,.78,1.13,1.58,2.05],costs:[35,120,310,670],format:"metres"},
+  rakeHeads:{name:"갈퀴 날",icon:"rake",description:"갈퀴로 한 번에 더 주울 수 있는 개수",values:[2,3,5,7,10],costs:[42,145,390,850],format:"pieces"},
+  sprayerPump:{name:"분사기 펌프",icon:"spray",description:"분사기로 세척할 때 필요한 움직임",values:[.72,.60,.49,.38,.27],costs:[32,108,290,610],format:"percent"},
   cutter:{name:"상자 커터",icon:"cutter",description:"테이프를 잡아당기는 거리",values:[1,.82,.66,.49,.34],costs:[18,72,210,495],format:"percent"},
   peeler:{name:"라벨 칼날",icon:"cutter",description:"페트병 라벨을 당기는 거리",values:[1,.83,.65,.48,.33],costs:[18,68,200,475],format:"percent"},
   press:{name:"압축 손잡이",icon:"press",description:"상자와 캔을 누르는 거리",values:[1,.84,.68,.50,.35],costs:[24,90,245,550],format:"percent"},
@@ -23,6 +32,7 @@ export const upgrades={
   salePrice:{name:"정산 단가",icon:"coin",description:"업그레이드 후 배출하는 물건의 개당 값",values:[1,1.5,2,3,4,5],costs:[28,110,320,900,2250]},
 };
 export const equipmentGroups=[
+  ["도구 전용",["grabberReach","rakeHeads","sprayerPump"]],
   ["수거·운반",["reach","range","cart","dividers"]],
   ["손질",["cutter","peeler","press","nozzle"]],
   ["자동화",["robot","courier"]],
@@ -33,6 +43,7 @@ export const equipmentValue=(state,id)=>upgrades[id].values[equipmentLevel(state
 const seconds=value=>(value/1000).toLocaleString("ko-KR",{maximumFractionDigits:2})+"초";
 export const equipmentEffect=(id,value)=>{
   const format=upgrades[id].format;
+  if (format==="pieces") return "+"+value+"개";
   if (format==="slots") return value+"칸";
   if (format==="metres") return "+"+value.toLocaleString("ko-KR")+"m";
   if (format==="automation") return value ? seconds(value)+"마다" : "미설치";

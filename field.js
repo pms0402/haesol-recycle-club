@@ -1,5 +1,5 @@
 import {makePlant,pendingPlant} from "./industry.js";
-import {robotDock} from "./scatter.js?v=6";
+import {robotDock} from "./scatter.js?v=7";
 
 export function makeJobs(layout) {
   return Object.fromEntries(Object.entries(layout.byType).map(([type,points])=>[type,{
@@ -71,7 +71,7 @@ export function combineWorkspaces(saved,layout) {
     bin:{x:oldLoad.bin.x+cell.x,z:oldLoad.bin.z+cell.z},
     pieces:oldLoad.pieces.map(id=>id+cell.offset)};
   const robotPark={x:robotDock.x+cell.x,z:robotDock.z+cell.z};
-  return {...progress,fieldVersion:6,jobs,robotLoad,robotPark,awaitingBonus:false,
+  return {...progress,fieldVersion:7,jobs,robotLoad,robotPark,awaitingBonus:false,
     legacyCompletionDue:Boolean(progress.legacyCompletionDue || progress.awaitingBonus)};
 }
 

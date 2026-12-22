@@ -3,7 +3,7 @@ import {shadowTexture,texture} from "./visuals3d.js?v=5";
 import {compressible,pressShape,wasteById,wasteDimensions} from "./waste.js";
 import {wasteProgress} from "./waste3d.js?v=7";
 import {pileRecipe} from "./pile-geometry.js?v=13";
-import {settleCell,wasteBlocks} from "./heap.js?v=2";
+import {wasteBlocks} from "./heap.js?v=3";
 
 const dummy=new THREE.Object3D();
 const blobDummy=new THREE.Object3D();
@@ -90,7 +90,7 @@ function instanceBatch(parent,specs,capacity,sphere) {
   return {parts,slot,slots};
 }
 
-function shadowField(parent,count,sphere) {
+function shadowField(parent,count,sphere,floorY) {
   if (!shadowGeometry) {
     shadowGeometry=new THREE.PlaneGeometry(1,1);
     shadowGeometry.rotateX(-Math.PI/2);
@@ -100,11 +100,11 @@ function shadowField(parent,count,sphere) {
   }
   const batch=instanceBatch(parent,[{geometry:shadowGeometry,material:shadowMaterial,tag:"shadow"}],count,sphere);
   return (point,y,visible)=>{
-    const index=batch.slot(point.id,visible && y<=.18);
+    const index=batch.slot(point.id,visible && y<=floorY+.18);
     if (index<0) return;
     const [w,,d]=wasteById[point.variant].size;
     const scale=point.scale;
-    blobDummy.position.set(point.x+.10*scale,.012+(point.id%2048)*.000001,point.z-.15*scale);
+    blobDummy.position.set(point.x+.10*scale,floorY+.012+(point.id%2048)*.000001,point.z-.15*scale);
     blobDummy.rotation.y=point.angle;
     blobDummy.scale.set(scale*(w+.33),1,scale*(d+.27));
     blobDummy.updateMatrix();
@@ -160,9 +160,10 @@ function instances(parent,variant,count,sphere) {
     }
   }
 
-  function hit(id,ray) {
+  function hit(id,ray,maxDistance) {
     const index=slots.get(id);
     if (index===undefined) return Infinity;
+    caster.far=maxDistance;
     caster.ray.copy(ray);
     intersections.length=0;
     for (const part of parts) {
@@ -200,17 +201,12 @@ function dirtField(parent,count,sphere) {
 export function makePileField(scene,layout,jobs) {
   const parent=new THREE.Group();
   scene.add(parent);
-  const {points,minX,maxX,minZ,maxZ}=layout;
-  const sphere=new THREE.Sphere(new THREE.Vector3((minX+maxX)/2,1.8,(minZ+maxZ)/2),
+  const {points,minX,maxX,minZ,maxZ,floorY}=layout;
+  const sphere=new THREE.Sphere(new THREE.Vector3((minX+maxX)/2,floorY+2.4,(minZ+maxZ)/2),
     Math.hypot((maxX-minX)/2,3,(maxZ-minZ)/2)+1);
   const indexById=new Map(points.map((point,index)=>[point.id,index]));
   const levels=Float64Array.from(points,point=>point.y);
-  const settled=levels.slice();
-  const tops=new Float64Array(points.length);
-  const falling=new Map();
   const pending=new Set();
-  let needsSettling=true;
-  let initial=true;
   const variants=new Map();
   const pickGrid=new Map();
   const pointBounds=new THREE.Vector3();
@@ -231,11 +227,11 @@ export function makePileField(scene,layout,jobs) {
     const [width,,depth]=wasteDimensions(point,true);
     pickPadding=Math.max(pickPadding,(width+depth)/2);
   }
-   const shadow=shadowField(parent,pending.size,sphere);
+   const shadow=shadowField(parent,pending.size,sphere,floorY);
   const dirt=dirtField(parent,dirtCount,sphere);
   const sets=new Map(Array.from(variants,([variant,{count,bounds}])=>{
     // Keep coverage for the original stack level as well as fallen pieces.
-    bounds.min.y=0;
+    bounds.min.y=floorY;
     bounds.expandByScalar(.75);
     return [variant,instances(parent,variant,count,bounds.getBoundingSphere(new THREE.Sphere()))];
   }));
@@ -247,9 +243,9 @@ export function makePileField(scene,layout,jobs) {
       parent.removeFromParent();
     },
     elevation:point=>levels[indexById.get(point.id)] ?? point.y,
-    hitDistance(id,ray) {
+    hitDistance(id,ray,distance) {
       const variant=points[indexById.get(id)]?.variant;
-      return sets.get(variant)?.hit(id,ray) ?? Infinity;
+      return sets.get(variant)?.hit(id,ray,distance) ?? Infinity;
     },
     blocks(x,z,jobs) {
       const padding=pickPadding+.23;
@@ -259,7 +255,7 @@ export function makePileField(scene,layout,jobs) {
             const job=jobs[point.type];
             if (!job.stock[point.id]) continue;
             const pressed=job.prep[point.id]?.prepared && compressible(point);
-            if (wasteBlocks(point,levels[indexById.get(point.id)],x,z,pressed)) return true;
+            if (wasteBlocks(point,levels[indexById.get(point.id)],x,z,pressed,floorY)) return true;
           }
         }
       }
@@ -281,36 +277,14 @@ export function makePileField(scene,layout,jobs) {
     },
     invalidate(point) {
       pending.add(point.id);
-      needsSettling=true;
-    },
-    update(jobs,motion,now,reducedMotion) {
+     },
+    update(jobs,motion) {
       const sample=motion?.sampleId;
       const active=indexById.has(sample) ? motion : undefined;
       if (previousMotion!==active) {
         if (previousMotion) pending.add(previousMotion.sampleId);
         if (active) pending.add(sample);
         previousMotion=active;
-      }
-      if (needsSettling) {
-        settleCell(points,jobs,settled,tops,(point,y)=>{
-          const index=indexById.get(point.id);
-          settled[index]=y;
-          if (initial || reducedMotion) {
-            levels[index]=y;
-            pending.add(point.id);
-          } else {
-            falling.set(point.id,{from:levels[index],to:y,start:now});
-          }
-        });
-        needsSettling=false;
-        initial=false;
-      }
-      for (const [id,fall] of falling) {
-        const index=indexById.get(id);
-        const progress=Math.min(1,(now-fall.start)/185);
-        levels[index]=THREE.MathUtils.lerp(fall.from,fall.to,progress*progress);
-        pending.add(id);
-        if (progress===1) falling.delete(id);
       }
       for (const id of pending) {
         const index=indexById.get(id);

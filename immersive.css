@@ -472,3 +472,7 @@ body.immersive { margin:0; overflow:hidden; background:#313233; }
   .controls-guide p { margin:0; }
   .controls-guide kbd { color:var(--accent); font:inherit; font-weight:800; }
 }
+
+.tool-picker { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.tool-picker button { min-height:32px; padding:5px 10px; border:1px solid #bfbcb4; border-radius:6px; background:#efede8; color:#262522; font-size:12px; font-weight:750; }
+.tool-picker button[aria-pressed=true] { border-color:#4b463e; background:#3b3933; color:#faf8f2; }

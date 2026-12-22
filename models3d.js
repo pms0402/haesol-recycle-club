@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {pavingRelief,pavingTexture,plasterTexture,randomFrom,shadowTexture,texture} from "./visuals3d.js?v=5";
 import {makeWorkArm} from "./hands3d.js?v=12";
-import {startPlatform} from "./heap.js?v=2";
+import {startPlatform} from "./heap.js?v=3";
 
 const palette = new Map();
 const boxes = new Map();
@@ -174,6 +174,48 @@ function buildStartPlatform(room) {
   for (let i=0;i<8;i++) {
     box(room,deck.x,deck.height+.007,deck.z-.36+i*.101,deck.width*.78,.009,.017,"#777e79",false);
   }
+}
+
+export function makeServiceDeck(parent,layout) {
+  const deck=group(parent);
+  const width=layout.maxX-layout.minX,depth=layout.maxZ-layout.minZ;
+  const map=texture(128,128,(c,w,h)=>{
+    c.fillStyle="#555c58";
+    c.fillRect(0,0,w,h);
+    c.fillStyle="#373e38";
+    for (let z=5;z<h;z+=12) for (let x=5;x<w;x+=12) c.fillRect(x,z,7,6);
+  });
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.repeat.set(width/1.6,depth/1.6);
+  const material=new THREE.MeshStandardMaterial({map,roughness:.95,metalness:.18});
+  const floor=mesh(deck,new THREE.PlaneGeometry(width,depth),material,
+    (layout.minX+layout.maxX)/2,.005,(layout.minZ+layout.maxZ)/2,false);
+  floor.rotation.x=-Math.PI/2;
+  buildStartPlatform(deck);
+  for (const z of [layout.minZ+.24,layout.maxZ-.24]) {
+    box(deck,(layout.minX+layout.maxX)/2,.64,z,width,.045,.065,"#ac935c",false);
+  }
+  for (const x of [layout.minX+.24,layout.maxX-.24]) {
+    box(deck,x,.64,(layout.minZ+layout.maxZ)/2,.065,.045,depth,"#ac935c",false);
+  }
+  return deck;
+}
+
+export function makeLift(parent,height) {
+  const platform=group(parent,startPlatform.x,0,startPlatform.z);
+  bevel(platform,0,.12,0,1.67,.24,.81,"#a58548",.034,false);
+  box(platform,0,.241,0,1.54,.012,.72,"#434947",false);
+  for (const x of [-.99,.99]) {
+    box(platform,x,.59,0,.037,.73,.745,"#cfad62",false);
+    box(parent,startPlatform.x+x,height*.5,startPlatform.z+.39,.097,height,.095,"#54615a",false);
+  }
+  const sign=group(platform,0,1.03,.43);
+  sign.rotation.y=Math.PI;
+  bevel(sign,0,0,0,1.56,.75,.07,"#313a35",.026,false);
+  placard(sign,0,.21,.04,1.40,.25,"작업 리프트","#e1c589","#302c22");
+  placard(sign,0,-.055,.04,1.40,.20,"PgUp / PgDn","#ede7d5","#343733");
+  placard(sign,0,-.255,.04,1.40,.16,"Home · 지상","#ede7d5","#343733");
+  return platform;
 }
 
 export function makeRoom(parent, zone, layout) {
@@ -397,6 +439,32 @@ function dividedTray(parent,slots) {
     tray,cargo,previews,width,depth,
     slotX:index=>spacing*(index+.5)-width/2,
   };
+}
+
+export function makeHandTools(palm,nozzle) {
+  const grabber=group(palm,.009,.013,-.020);
+  const steel=surface("#879d99",.43,.42);
+  box(grabber,0,.004,-.139,.029,.031,.282,steel,false);
+  bevel(grabber,0,.005,-.016,.042,.044,.102,"#45584e",.009,false);
+  for (const side of [-1,1]) {
+    const jaw=box(grabber,side*.034,.009,-.293,.020,.029,.108,steel,false);
+    jaw.rotation.y=side*.39;
+    box(grabber,side*.045,.009,-.343,.028,.027,.022,"#cfad62",false);
+  }
+  const rake=group(palm,.013,.010,-.028);
+  box(rake,0,0,-.165,.027,.026,.332,"#a38665",false);
+  box(rake,0,.006,-.335,.192,.025,.031,steel,false);
+  for (let i=-3;i<=3;i++) {
+    box(rake,i*.027,-.008,-.367,.013,.016,.056,steel,false).rotation.x=.31;
+  }
+  const sprayer=nozzle.clone(true);
+  palm.add(sprayer);
+  const tools={grabber,rake,sprayer};
+  for (const tool of Object.values(tools)) {
+    tool.visible=false;
+    tool.traverse(part=>{part.castShadow=false});
+  }
+  return tools;
 }
 
 export function makeHands(parent) {

@@ -1,5 +1,5 @@
 import {modelScale,wasteByType,wasteDimensions} from "./waste.js";
-import {packCell} from "./heap.js?v=2";
+import {deckSpacing,packCell} from "./heap.js?v=3";
 
 const materials=["paper","plastic","metal"];
 const marks=[
@@ -146,6 +146,11 @@ const tileWidth=13.6;
 const tileDepth=14.2;
 const mapColumns=32;
 const mapRows=32;
+const stackColumns=6;
+const stackRows=4;
+const bayWidth=6.8;
+const bayDepth=7.1;
+const southEdge=4.4;
 const itemTotal=1_000_000;
 const detailCacheLimit=24;
 let lastMap;
@@ -226,6 +231,35 @@ export function yardMap(zone) {
     }
   }
 
+  // Keep logical IDs and material types, but stack their regions in a compact yard.
+  const stackOrder=Array.from({length:stackColumns*stackRows},(_,slot)=>{
+    const column=slot%stackColumns,row=Math.floor(slot/stackColumns);
+    const profile=1+.27*Math.sin(column*1.17+row*.68)+.18*Math.cos(row*1.81-column*.41);
+    return {column,row,profile};
+  });
+  const profileTotal=stackOrder.reduce((sum,stack)=>sum+stack.profile,0);
+  let tiersLeft=cells.length;
+  for (const stack of stackOrder) {
+    stack.levels=Math.floor(cells.length*stack.profile/profileTotal);
+    tiersLeft-=stack.levels;
+  }
+  for (let i=0;i<tiersLeft;i++) stackOrder[i].levels++;
+  const maxLevel=Math.max(...stackOrder.map(stack=>stack.levels))-1;
+  const levelGrids=Array.from({length:maxLevel+1},()=>new Array(stackOrder.length));
+  let region=0;
+  for (let level=0;level<=maxLevel;level++) {
+    for (const [slot,stack] of stackOrder.entries()) {
+      if (level>=stack.levels) continue;
+      const x=stack.column*bayWidth;
+      const z=2.2-stack.row*bayDepth;
+      const floorY=level*deckSpacing;
+      const cell=cells[region++];
+      Object.assign(cell,{column:stack.column,row:stack.row,level,floorY,x,z,
+        minX:x-bayWidth*.5,maxX:x+bayWidth*.5,minZ:z-4.9,maxZ:z+2.2});
+      levelGrids[level][slot]=cell;
+    }
+  }
+
   function pointsIn(id) {
     const cached=cache.get(id);
     if (cached) {
@@ -236,10 +270,13 @@ export function yardMap(zone) {
     const cell=cells[id];
     const points=cell.originalCount ? yardLayout(zone,id).points.map(point=>({...point,id:cell.offset+point.id})) : [];
     const random=cellExtras(cell,zone,point=>points.push(point));
-    packCell(points,random,id===0);
+    packCell(points,random,cell);
     for (const point of points) {
       point.cell=id;
+      point.level=cell.level;
       point.x+=cell.x;
+      point.y+=cell.floorY;
+      point.top+=cell.floorY;
       point.z+=cell.z;
       point.standX+=cell.x;
       point.standZ+=cell.z;
@@ -275,8 +312,9 @@ export function yardMap(zone) {
   }
 
   const entrance=pointsIn(0).filter(point=>point.z>=1.65 && point.x<.2);
-  lastMap={zone,total:itemTotal,limits,entrance,cells,grid,legacyCount,previousCount,pointsIn,point,countCellStock,stockCounts,
-    minX:-6.8,maxX:(mapColumns-1)*tileWidth+6.8,minZ:-(mapRows-1)*tileDepth-9.8,maxZ:4.4};
+  lastMap={zone,total:itemTotal,limits,entrance,cells,levelGrids,maxLevel,stackOrder,
+    legacyCount,previousCount,pointsIn,point,countCellStock,stockCounts,
+    minX:-bayWidth*.5,maxX:(stackColumns-.5)*bayWidth,minZ:southEdge-stackRows*bayDepth,maxZ:southEdge};
   return lastMap;
 }
 
@@ -284,25 +322,32 @@ export function distanceToCell(cell,x,z) {
   return Math.hypot(Math.max(cell.minX-x,0,x-cell.maxX),Math.max(cell.minZ-z,0,z-cell.maxZ));
 }
 
-export function cellsNear(layout,x,z,radius) {
+export function cellsNear(layout,x,z,radius,level=0) {
   const cells=[];
-  const fromX=Math.max(0,Math.floor((x-radius+6.8)/tileWidth));
-  const toX=Math.min(mapColumns-1,Math.floor((x+radius+6.8)/tileWidth));
-  const fromZ=Math.max(0,Math.floor((4.4-z-radius)/tileDepth));
-  const toZ=Math.min(mapRows-1,Math.floor((4.4-z+radius)/tileDepth));
+  const tier=layout.levelGrids[level];
+  if (!tier) return cells;
+  const fromX=Math.max(0,Math.floor((x-radius+bayWidth*.5)/bayWidth));
+  const toX=Math.min(stackColumns-1,Math.floor((x+radius+bayWidth*.5)/bayWidth));
+  const fromZ=Math.max(0,Math.floor((southEdge-z-radius)/bayDepth));
+  const toZ=Math.min(stackRows-1,Math.floor((southEdge-z+radius)/bayDepth));
   for (let row=fromZ;row<=toZ;row++) {
-    for (let column=fromX;column<=toX;column++) cells.push(layout.grid[row*mapColumns+column]);
+    for (let column=fromX;column<=toX;column++) {
+      const cell=tier[row*stackColumns+column];
+      if (cell) cells.push(cell);
+    }
   }
   return cells;
 }
 
-export function nearbyPoints(layout,x,z,radius) {
-  return cellsNear(layout,x,z,radius).filter(cell=>distanceToCell(cell,x,z)<radius)
+export function nearbyPoints(layout,x,z,radius,level=0) {
+  return cellsNear(layout,x,z,radius,level).filter(cell=>distanceToCell(cell,x,z)<radius)
     .flatMap(cell=>layout.pointsIn(cell.id));
 }
 
-export function* closestCells(layout,x,z) {
-  const ordered=layout.cells.map(cell=>({cell,distance:distanceToCell(cell,x,z)}));
+export function* closestCells(layout,x,z,level=0,allLevels=false) {
+  const cells=allLevels ? layout.cells : layout.levelGrids[level].filter(Boolean);
+  const ordered=cells.map(cell=>({cell,
+    distance:Math.hypot(distanceToCell(cell,x,z),Math.abs(cell.level-level)*deckSpacing)}));
   ordered.sort((a,b)=>a.distance-b.distance);
   yield* ordered;
 }

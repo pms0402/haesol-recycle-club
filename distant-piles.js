@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import {randomFrom} from "./visuals3d.js?v=5";
-import {heapFootprints} from "./heap.js?v=2";
+import {heapFootprints} from "./heap.js?v=3";
 
 const box=new THREE.BoxGeometry();
 const can=new THREE.CylinderGeometry(.47,.5,1,6);
@@ -12,7 +12,7 @@ const color=new THREE.Color();
 
 export function makeDistantPiles(parent,cell) {
   const group=new THREE.Group();
-  group.position.set(cell.x,0,cell.z);
+  group.position.set(cell.x,cell.floorY,cell.z);
   parent.add(group);
   const random=randomFrom(11713+cell.id*897);
   const batches=[[box,cartonColors,12],[can,containerColors,12]].map(([geometry,colors,perHeap])=>{
@@ -27,8 +27,8 @@ export function makeDistantPiles(parent,cell) {
         const radius=.83*Math.sqrt(random());
         const width=.24+random()*.30;
         const height=.22+random()*.24;
-        const y=(peak*.70*(1-radius*radius)-height*.50)*random();
-        dummy.position.set(x+Math.cos(angle)*radius*rx,Math.max(height*.50,y),z+Math.sin(angle)*radius*rz);
+        const y=(peak*.95*(1-radius*radius)-height*.50)*random();
+        dummy.position.set(x+Math.cos(angle)*radius*rx,Math.max(height*.50,y+layer*.115),z+Math.sin(angle)*radius*rz);
         dummy.rotation.set((random()-.5)*.75,random()*Math.PI*2,(random()-.5)*.48);
         dummy.scale.set(width,height,width*(.72+random()*.28));
         dummy.updateMatrix();
@@ -47,7 +47,6 @@ export function makeDistantPiles(parent,cell) {
     show(remaining) {
       group.visible=true;
       const fraction=remaining/cell.count;
-      group.scale.y=.42+.58*Math.sqrt(fraction);
       for (const {mesh,capacity} of batches) mesh.count=Math.max(1,Math.ceil(capacity*fraction));
     },
     dispose() {

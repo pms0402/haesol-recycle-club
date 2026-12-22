@@ -1,13 +1,14 @@
-import {icon, materials, renderScene} from "./art.js";
-import {createStage} from "./stage3d.js?v=16";
-import {closestCells,nearbyPoints,robotDock,yardLayout,yardMap} from "./scatter.js?v=6";
+import {icon, materials, renderScene} from "./art.js?v=7";
+import {createStage} from "./stage3d.js?v=17";
+import {closestCells,nearbyPoints,robotDock,yardLayout,yardMap} from "./scatter.js?v=7";
 import {wasteById,wasteModes,wasteVolume} from "./waste.js";
-import {machines,upgrades,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js";
+import {machines,upgrades,workTools,equipmentGroups,equipmentLevel,equipmentValue,equipmentEffect} from "./equipment.js?v=2";
+import {deckSpacing} from "./heap.js?v=3";
 import {availableSpace,carriedVolume,loadout,occupiedSlots,selectCartPieces,selectPieces} from "./transport.js?v=2";
 import {advancePlant,makePlant,pendingPlant,plantSettings,queueMaterial,retimePlant,robotCapacity,robotTripVolume} from "./industry.js";
-import {binSpots} from "./models3d.js?v=14";
+import {binSpots} from "./models3d.js?v=15";
 import {setupUpdates} from "./updates.js?v=6";
-import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=6";
+import {combineWorkspaces,extendJobs,makeJobs,makeStageJobs,migrateField,serializeStage} from "./field.js?v=7";
 
 const $ = (id) => document.getElementById(id);
 const types = Object.keys(materials);
@@ -62,27 +63,31 @@ function stepsFor(point) {
 
 function zone(day) { return Math.min(day - 1, locations.length - 1); }
 
-const saveKey="recycle-club-v6";
+const saveKey="recycle-club-v7";
+const verticalBaseSaveKey="recycle-club-v6";
 const previousSaveKey="recycle-club-v5";
 const expandedSaveKey="recycle-club-v4";
 const legacySaveKey="recycle-club-v1";
 function load() {
   const initial={day:1,money:0,sound:false,levels:{},gear:0,totalSorted:0,washCount:0,
-    charges:{},cooldowns:{},fieldVersion:6,plant:makePlant(),awaitingBonus:false,
+    charges:{},cooldowns:{},fieldVersion:7,workTool:"grabber",plant:makePlant(),awaitingBonus:false,
     automationEnabled:true,robotLoad:null,robotPark:null};
   try {
-    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(previousSaveKey) ??
+    const data=JSON.parse(localStorage.getItem(saveKey) ?? localStorage.getItem(verticalBaseSaveKey) ?? localStorage.getItem(previousSaveKey) ??
       localStorage.getItem(expandedSaveKey) ?? localStorage.getItem(legacySaveKey));
     if (data?.jobs) {
       const area=zone(data.day);
       const layout=yardMap(area);
-      if (data.fieldVersion>=4 && data.fieldVersion<=6) {
+      if (data.fieldVersion>=4 && data.fieldVersion<=7) {
         const {stockBits,...saved}=data;
         const migrating=data.fieldVersion<6;
         const savedCount=data.fieldVersion===4 ? layout.legacyCount :
           data.fieldVersion===5 ? layout.previousCount : layout.total;
         const jobs=makeStageJobs(layout,saved.jobs,stockBits,savedCount);
-        return {...initial,...saved,fieldVersion:6,jobs,
+        return {...initial,...saved,fieldVersion:7,jobs,
+          robotPark:data.fieldVersion<7 ? null : saved.robotPark,
+          robotLoad:data.fieldVersion<7 && saved.robotLoad ?
+            {...saved.robotLoad,x:robotDock.x,z:robotDock.z,level:0,bin:{...robotDock,level:0}} : saved.robotLoad,
           awaitingBonus:!migrating && saved.awaitingBonus,
           legacyCompletionDue:Boolean(saved.legacyCompletionDue || (migrating && saved.awaitingBonus))};
       }
@@ -103,13 +108,15 @@ function save() {
   try { localStorage.setItem(saveKey,serializeStage(state)); } catch { /* Storage may be disabled. */ }
 }
 const state = load();
+if (!workTools[state.workTool]) state.workTool="grabber";
 const retiredBootPrices=[32,105,290,620];
 const retiredBootLevel=state.levels.boots ?? 0;
 state.money+=retiredBootPrices.slice(0,retiredBootLevel).reduce((total,cost)=>total+cost,0);
 delete state.levels.boots;
 const machine=()=>machines[state.gear];
 const nextMachine=()=>machines[state.gear+1];
-const handBatch=()=>machine().capacity*(state.charges.sweep ? 4 : 1);
+const toolTier=id=>state.workTool===id ? equipmentValue(state,workTools[id].upgrade) : 0;
+const handBatch=()=>(machine().capacity+toolTier("rake"))*(state.charges.sweep ? 4 : 1);
 const batchSize=job=>Math.min(job.left,handBatch());
 const ready=type=>state.jobs[type].ready;
 const saleRate=(type,multiplier=equipmentValue(state,"salePrice"))=>Math.round(materials[type].points*multiplier);
@@ -117,7 +124,7 @@ const spaceFor=type=>availableSpace(state,type,handBatch(),machine().capacity);
 const volumeLimit=()=>machine().volume*equipmentValue(state,"cart");
 const primaryLoad=()=>ready(selected) ? selected : occupiedSlots(state)[0];
 const processor=()=>plantSettings(state,machine().capacity);
-const gatherRadius=()=>1+Math.log2(machine().capacity)*.19+equipmentValue(state,"range");
+const gatherRadius=()=>1+Math.log2(machine().capacity)*.19+equipmentValue(state,"range")+toolTier("rake")*.11;
 const currentYard=()=>yardMap(zone(state.day));
 const currentPlace=()=>locations[zone(state.day)];
 const areaDone=type=>state.jobs[type].done;
@@ -220,7 +227,8 @@ function draw() {
     stage.update({zone:zone(state.day),day:state.day,layout:currentYard(),jobs:state.jobs,completion,
       load:loadout(state),activeLoad:primaryLoad(),slots:equipmentValue(state,"dividers"),
       cargo:Object.fromEntries(types.map(type=>[type,state.jobs[type].carried])),
-      reachBonus:equipmentValue(state,"reach"),gatherRadius:gatherRadius(),rangeBonus:equipmentValue(state,"range"),
+      reachBonus:equipmentValue(state,"reach")+toolTier("grabber"),gatherRadius:gatherRadius(),
+      rangeBonus:equipmentValue(state,"range")+toolTier("rake")*.11,workTool:state.workTool,
       robot:state.robotLoad ?? robotPlan,robotDock:state.robotPark ?? robotDock,robotInstalled:equipmentLevel(state,"robot")>0,
       robotEnabled:state.automationEnabled,manualDrop,manualPickup,scanning});
     return;
@@ -251,7 +259,7 @@ function fallbackPieces(type) {
   if (!job.left || !limit) return [];
   function* available() {
     let visited=0;
-    for (const {cell} of closestCells(layout,robotDock.x,robotDock.z)) {
+    for (const {cell} of closestCells(layout,robotDock.x,robotDock.z,0,true)) {
       if (!layout.countCellStock(cell,job.stock,type)) continue;
       for (const point of layout.pointsIn(cell.id)) {
         if (point.type===type && job.stock[point.id]) yield point;
@@ -287,7 +295,7 @@ function collectDebris(type,id) {
   const batch=handBatch();
   const radius=gatherRadius();
   const divided=equipmentValue(state,"dividers")>1;
-  const nearby=batch>1 ? nearbyPoints(layout,point.x,point.z,radius).filter(candidate=>
+  const nearby=batch>1 ? nearbyPoints(layout,point.x,point.z,radius,point.level).filter(candidate=>
     (divided || candidate.type===type) && candidate.id!==id && state.jobs[candidate.type].stock[candidate.id] && !pointDirty(candidate) &&
     Math.hypot(candidate.x-point.x,candidate.z-point.z)<radius)
     .sort((a,b)=>Math.hypot(a.x-point.x,a.z-point.z)-Math.hypot(b.x-point.x,b.z-point.z)) : [];
@@ -443,7 +451,7 @@ function robotWorkTime(point,level) {
 }
 
 function travelTime(from,to) {
-  return Math.max(650,Math.hypot(from.x-to.x,from.z-to.z)*215);
+  return Math.max(650,Math.hypot(from.x-to.x,from.z-to.z,((from.level ?? 0)-(to.level ?? 0))*deckSpacing)*215);
 }
 
 function resetAutomation(now) {
@@ -486,7 +494,7 @@ function runRobot(now) {
   let point;
   let earliest=Infinity;
   const dock=state.robotPark ?? robotDock;
-  for (const {cell,distance} of closestCells(layout,dock.x,dock.z)) {
+  for (const {cell,distance} of closestCells(layout,dock.x,dock.z,dock.level ?? 0,true)) {
     if (distance*215>=earliest) break;
     if (!layout.countCellStock(cell,state.jobs.paper.stock)) continue;
     for (const candidate of layout.pointsIn(cell.id)) {
@@ -502,17 +510,16 @@ function runRobot(now) {
     return false;
   }
   const radius=.85+level*.28;
-  const nearby=nearbyPoints(layout,point.x,point.z,radius).filter(candidate=>
+  const nearby=nearbyPoints(layout,point.x,point.z,radius,point.level).filter(candidate=>
     candidate.type===point.type && candidate.id!==point.id && canRobotCollect(candidate) &&
     Math.hypot(candidate.x-point.x,candidate.z-point.z)<radius)
     .sort((a,b)=>robotWorkTime(a,level)-robotWorkTime(b,level));
   const pieces=selectPieces([point,...nearby],robotCapacity(state,machine().capacity),robotTripVolume(level),true);
   const workTime=Math.max(...pieces.map(piece=>robotWorkTime(piece,level)));
   const reachesAt=now+travelTime(point,dock);
-  const cell=layout.cells[point.cell];
   const [binX,binZ]=binSpots[point.type];
-  robotPlan={type:point.type,x:point.x,z:point.z,pieces:pieces.map(piece=>piece.id),
-    bin:{x:cell.x+binX-.87,z:cell.z+binZ},launch:now,reachesAt,pickAt:reachesAt+workTime};
+  robotPlan={type:point.type,x:point.x,z:point.z,level:point.level,pieces:pieces.map(piece=>piece.id),
+    bin:{x:binX-.87,z:binZ,level:point.level},launch:now,reachesAt,pickAt:reachesAt+workTime};
   return true;
 }
 
@@ -558,8 +565,8 @@ function sort(type) {
   }
   const quantity=job.ready;
   if (stage) {
-    const {x,z}=stage.getNearby();
-    manualDrop={type,pieces:job.carried,x,z};
+    const {x,y,z}=stage.getNearby();
+    manualDrop={type,pieces:job.carried,x,y,z};
   }
   job.carried=[];
   job.ready=0;
@@ -792,8 +799,9 @@ function startGrip() {
   const progress=step.kind==="work" ? (prep.progress ?? 0)/step.length : step.kind==="wash" ? prep.washProgress ?? 0 : 0;
   const base=Math.max(0,Math.min(.97,progress));
   const scale=Math.max(.59,Math.min(1.14,$("scene-3d").clientHeight/395));
-  const assist=step.tool ? equipmentValue(state,step.tool) : 1;
-  const bin=point.kind==="bin" ? {x:point.x,z:point.z} : undefined;
+  const toolAssist=step.kind==="wash" ? (toolTier("sprayer") || 1) : 1;
+  const assist=(step.tool ? equipmentValue(state,step.tool) : 1)*toolAssist;
+  const bin=point.kind==="bin" ? {x:point.x,y:point.y,z:point.z} : undefined;
   grip={type,bin,sampleId:point.kind==="work" ? point.id : undefined,step,base,fraction:base,reach:step.distance*scale*assist,travel:0,played:false,direction:0,reversed:false};
   showGrip();
   return true;
@@ -883,7 +891,15 @@ function action() {
   }
 }
 
-const refs = {materials: {}, bins: {}, counts: {}, upgrades: {}, skills:{}};
+const refs = {materials: {}, bins: {}, counts: {}, upgrades: {}, skills:{}, tools:{}};
+
+function equipTool(id) {
+  if (!workTools[id] || grip || state.workTool===id) return;
+  state.workTool=id;
+  save();
+  render();
+  announce(workTools[id].name+" 장착");
+}
 for (const [type,item] of Object.entries(materials)) {
   const button = document.createElement("button");
   button.type = "button";
@@ -945,6 +961,21 @@ for (const [title,tools] of equipmentGroups) {
   const heading=document.createElement("h3");
   heading.textContent=title;
   section.append(heading);
+  if (title==="도구 전용") {
+    const selector=document.createElement("div");
+    selector.className="tool-picker";
+    selector.setAttribute("role","group");
+    selector.setAttribute("aria-label","사용 도구");
+    for (const [id,tool] of Object.entries(workTools)) {
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent=tool.key+" · "+tool.name;
+      button.addEventListener("click",()=>equipTool(id));
+      selector.append(button);
+      refs.tools[id]=button;
+    }
+    section.append(selector);
+  }
   const filter=document.createElement("button");
   filter.type="button";
   filter.className="upgrade-filter";
@@ -1114,6 +1145,11 @@ window.addEventListener("keydown",event=>{
     else openWorkshop();
     return;
   }
+  const equip=Object.entries(workTools).find(([,tool])=>event.code==="Digit"+tool.key);
+  if (equip) {
+    equipTool(equip[0]);
+    return;
+  }
   if ($("workshop").open) return;
   if (event.code==="KeyH" && stage && matchMedia("(pointer:fine)").matches) showControls();
   if (event.code==="KeyG" && stage) enterFullscreen(true);
@@ -1131,6 +1167,7 @@ window.addEventListener("keydown",event=>{
 });
 
 function render() {
+  for (const [id,button] of Object.entries(refs.tools)) button.setAttribute("aria-pressed",state.workTool===id);
   const place=currentPlace();
   $("area").textContent = place.area;
   $("location").textContent = place.name;
@@ -1299,6 +1336,7 @@ function startStage() {
       onDrag:moveGrip,
       onRelease:endGrip,
       onUse:openWorkshop,
+      onLift(level) { announce("작업 높이 "+(level+1)+"층"); },
       onScan(direction) {
         $("scan-guide").hidden=!direction;
         if (!direction) return;
